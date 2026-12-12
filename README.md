@@ -41,13 +41,11 @@ Ollama'da yüklü **tüm modeller** otomatik listelenir: Qwen, Gemma, Llama, Phi
 
 ## Ekran görüntüleri
 
-| Web araması ve kaynaklar | Görselli cevap |
+| Görselli cevap | Botlar ve Görevler |
 | --- | --- |
-| <img src="docs/screenshots/02-search-sources.png" alt="Web araması ve kaynaklar" width="440"> | <img src="docs/screenshots/03-images.png" alt="Görselli cevap" width="440"> |
-| **Botlar ve Görevler** | **Model ayarları** |
-| <img src="docs/screenshots/04-bots.png" alt="Botlar ve Görevler paneli" width="440"> | <img src="docs/screenshots/05-model-settings.png" alt="Model seçici ve ayarları" width="440"> |
-
-<p align="center"><img src="docs/screenshots/06-desktop.png" alt="Masaüstü uygulaması" width="760"><br><sub>Windows masaüstü uygulaması</sub></p>
+| <img src="docs/screenshots/03-images.png" alt="Görselli cevap" width="440"> | <img src="docs/screenshots/04-bots.png" alt="Botlar ve Görevler paneli" width="440"> |
+| **Model ayarları** | |
+| <img src="docs/screenshots/05-model-settings.png" alt="Model seçici ve ayarları" width="440"> | |
 
 ## Gereksinimler
 
