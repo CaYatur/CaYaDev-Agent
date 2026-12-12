@@ -1,0 +1,100 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Sürüm (ör. 1.0.0). Boşsa sadece derlenir, sürüm yayınlanmaz."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sürümü belirle
+        id: ver
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") { $v = "${{ github.ref_name }}".TrimStart("v") }
+          elseif ("${{ inputs.version }}") { $v = "${{ inputs.version }}".TrimStart("v") }
+          else { $v = "0.0.0-dev" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Sürüm: $v"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Bağımlılıklar
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt -r requirements-desktop.txt
+
+      - name: Testler
+        env:
+          TILVAR_NO_NATIVE_DIALOG: "1"
+        run: python -m pytest -q
+
+      - name: PyInstaller
+        shell: pwsh
+        run: |
+          python packaging/make_version.py ${{ steps.ver.outputs.version }}
+          python -m PyInstaller packaging/cayadev-agent.spec --noconfirm --clean --distpath dist --workpath build
+          if (-not (Test-Path "dist/CaYaDev Agent/CaYaDev Agent.exe")) { throw "exe oluşmadı" }
+
+      - name: Paketlenmiş uygulamayı dene (sunucu açılıyor mu)
+        shell: pwsh
+        run: |
+          $env:CAYADEV_HOME = "$env:RUNNER_TEMP\cayadev-smoke"
+          python -c "import sys; sys.path.insert(0, '.'); from desktop.launcher import ensure_config, app_home; print(ensure_config(app_home()))"
+          Get-Content "$env:CAYADEV_HOME\config.yaml" | Select-String "data_dir|port"
+
+      - name: Inno Setup kur
+        shell: pwsh
+        run: |
+          $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+          if (-not (Test-Path (Join-Path $pf86 'Inno Setup 6\ISCC.exe'))) { choco install innosetup -y --no-progress }
+
+      - name: Kurulum dosyası
+        shell: pwsh
+        run: |
+          $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+          & (Join-Path $pf86 'Inno Setup 6\ISCC.exe') "/DAppVersion=${{ steps.ver.outputs.version }}" packaging/installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC başarısız" }
+          Compress-Archive -Path "dist/CaYaDev Agent" -DestinationPath "dist/CaYaDev-Agent-Portable-${{ steps.ver.outputs.version }}.zip"
+          Get-ChildItem dist -File | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CaYaDev-Agent-${{ steps.ver.outputs.version }}
+          path: |
+            dist/*.exe
+            dist/*.zip
+
+      - name: GitHub sürümü oluştur
+        if: github.ref_type == 'tag' || inputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $tag = "v$v"
+          $notes = Get-Content packaging/RELEASE_NOTES.md -Raw -Encoding utf8
+          $notes = $notes.Replace("{{VERSION}}", $v)
+          Set-Content -Path release-notes.md -Value $notes -Encoding utf8
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag dist/CaYaDev-Agent-Setup-$v.exe dist/CaYaDev-Agent-Portable-$v.zip --clobber
+          } else {
+            gh release create $tag dist/CaYaDev-Agent-Setup-$v.exe dist/CaYaDev-Agent-Portable-$v.zip --title "CaYaDev Agent $v" --notes-file release-notes.md --target ${{ github.sha }}
+          }
+          if ($LASTEXITCODE -ne 0) { throw "gh release başarısız" }

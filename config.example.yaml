@@ -1,0 +1,153 @@
+# =====================================================================
+# Yapılandırma (örnek). İlk çalıştırmada config.yaml olarak kopyalanır.
+# Ayarlar ekranı config.yaml dosyasını günceller (önceki sürüm config.yaml.bak).
+# =====================================================================
+
+# Ürün adı (arayüzde sayfa başlığı, üst bilgi, boş durum ve sistem promptunda görünür).
+# Kesin ad belli olunca sadece burayı değiştirmeniz yeterli.
+app:
+  name: "CaYaDev Agent"
+  tagline: "Araçlarını kendi çalıştıran Türkçe yapay zekâ ajanı"
+
+server:
+  host: 127.0.0.1        # Ağdan erişim için 0.0.0.0 (API anahtarı zorunluluğunu kapatmayın!)
+  port: 8800
+  data_dir: data          # SQLite veritabanı (sohbetler, API anahtarları) ve loglar burada
+  log_level: INFO
+  cors_origins: []        # Tarayıcıdan /v1 çağıracak siteler, örn. ["https://cayadev.com"]
+  debug: false            # true: sahte (mock) model seçicide görünür
+
+# Varsayılan model (UI'da seçili gelir, istekte "model" verilmezse kullanılır)
+default_model: tilvar
+
+# Model sunucuları. type: ollama (yerel Ollama API) | openai (OpenAI uyumlu: llama.cpp server,
+# Ollama /v1, LM Studio, vLLM...) | mock (sahte model, Ollama olmadan deneme/test)
+endpoints:
+  - id: ollama
+    type: ollama
+    base_url: http://localhost:11434
+    auto_discover: true     # Ollama'da yüklü TÜM modeller (ollama list) otomatik listelenir
+    discover_prefix: ""     # İsterseniz "ollama/" gibi bir önek
+    adapter: auto           # auto: Ollama'nın bildirdiği yeteneğe göre yerel araç çağırma ya da katı JSON biçimi
+    # --- Ollama sağlamlığı (idle tabanlı zaman aşımları, yeniden deneme, bellek) ---
+    connect_timeout: 10     # bağlanma (sn)
+    first_token_timeout: 300  # ilk token için bekleme (sn): model yükleme + uzun istem işleme
+    idle_timeout: 120       # iki parça arasındaki en uzun sessizlik (sn); her token süreyi sıfırlar
+    max_retries: 3          # bağlantı hatası / 5xx / model yükleniyor için (içerik gelmeden önce)
+    retry_backoff: 1.5
+    keep_alive: 15m         # model bellekte kalma süresi
+    num_ctx: 8192           # varsayılan bağlam penceresi (modelin üst sınırıyla kırpılır; sohbet başına değişir)
+    warmup_on_start: false  # açılışta varsayılan modeli yükle
+    warmup_on_select: true  # arayüzde model seçilince yükle
+    think: null             # null: düşünen modellerde kapalı; true/false: varsayılan düşünme (sohbet başına değişir)
+    options: {}
+
+  # llama.cpp server örneği (llama-server -m tilvar.gguf --jinja --port 8080)
+  - id: llamacpp
+    type: openai
+    base_url: http://localhost:8080/v1
+    api_key: ""
+    enabled: false
+    auto_discover: true
+    adapter: openai_tools
+
+  - id: mock
+    type: mock
+    base_url: ""
+    auto_discover: false
+
+# Elle tanımlanan modeller. "id" API'de ve arayüzde görünen ad, "model" sunucudaki gerçek ad.
+models:
+  - id: tilvar
+    endpoint: ollama
+    model: qwen2.5:3b        # GEÇİCİ: Tilvar hazır olunca sadece burası değişecek (örn. tilvar:latest)
+    display_name: "Tilvar (geçici: qwen2.5:3b)"
+    adapter: auto            # auto | openai_tools | tagged_json | (ileride) tilvar_native
+    adapter_options: {}
+    options:
+      temperature: 0.3
+      num_ctx: 8192
+
+  - id: tilvar-mock
+    endpoint: mock
+    model: tilvar-mock
+    display_name: "Sahte model (mock - test)"
+
+  # Araç desteği olmayan bir model için metin tabanlı adapter örneği:
+  # - id: tilvar-tagged
+  #   endpoint: ollama
+  #   model: tilvar:latest
+  #   adapter: tagged_json
+  #   adapter_options:
+  #     call_start: "<tool_call>"
+  #     call_end: "</tool_call>"
+  #     result_start: "<tool_response>"
+  #     result_end: "</tool_response>"
+
+agent:
+  max_steps: 8                # En fazla araç döngüsü adımı
+  timeout_seconds: 1800       # Ajan döngüsünün genel süresi (idle zaman aşımlarından ayrı, cömert)
+  max_output_tokens: 8192     # Tek cevap üst sınırı (0 = sınırsız); dolunca otomatik devam
+  max_continuations: 3        # "length" ile kesilen cevabın otomatik devam sayısı
+  context_threshold: 0.75     # Bağlam bu oranı aşınca otomatik sıkıştırma/özetleme
+  keep_recent_steps: 2        # Sıkıştırmada birebir korunan son araç adımı
+  summarize: true             # Eski konuşmayı modelle özetle (sohbette saklanır)
+  chitchat_no_tools: true     # Selamlaşmada araç sunma
+  max_offered_tools: 12       # Modele aynı anda sunulan en çok araç
+  loop_limit: 3               # Aynı araç çağrısı bu kadar tekrarlanırsa zorla cevap
+  keepalive_seconds: 10       # SSE canlı tutma aralığı
+  tool_timeout_seconds: 30    # Tek bir araç çağrısının süresi
+  max_tool_result_chars: 12000
+  system_prompt_mode: merge   # merge | caller_only | off
+  system_prompt: ""           # Boş: yerleşik Türkçe sistem promptu (tilvar/prompts.py)
+  parallel_tool_calls: true
+
+# Yerleşik sunucu araçları
+tools:
+  web_search:
+    enabled: true
+    options:
+      provider: auto         # auto: anahtarı girilmiş sağlayıcılar önce, sonra anahtarsız zincir (ddgs > mojeek > vikipedi)
+      max_results: 5
+      region: tr-tr
+      # Anahtarlı sağlayıcılar (hepsi opsiyonel; ücretsiz kotaları vardır, README'ye bakın):
+      # brave_api_key: ""
+      # tavily_api_key: ""
+      # google_api_key: ""
+      # google_cx: ""
+      # searxng_url: http://localhost:8888
+  url_reader:
+    enabled: true
+    options: {max_chars: 12000}
+  calculator: {enabled: true}
+  datetime:
+    enabled: true
+    options: {timezone: Europe/Istanbul}
+  personal_notes: {enabled: true}   # Kişisel veri aracı: sadece yerel arayüzde açık
+
+# MCP sunucuları (araçları "sunucu__araç" adıyla modele otomatik sunulur)
+mcp_servers:
+  # Örnek: depodaki örnek MCP sunucusu (stdio)
+  - name: ornek
+    transport: stdio
+    command: python
+    args: ["examples/mcp_example_server.py"]
+    enabled: false
+    sensitive: false
+  # Örnek: HTTP (streamable) MCP sunucusu
+  # - name: uzak
+  #   transport: http
+  #   url: http://localhost:9000/mcp
+  #   headers: {Authorization: "Bearer ..."}
+  #   sensitive: true
+
+security:
+  require_api_key: true
+  default_rate_limit_per_minute: 60
+  allow_sensitive_tools_for_api_keys: false   # true olsa bile anahtar aracı adıyla listelemelidir
+  local_networks: ["127.0.0.1/32", "::1/128"] # Sohbet arayüzü/ayarlar sadece buradan
+  url_reader_allowed_ports: [80, 443, 8080, 8443]
+  url_reader_max_bytes: 3000000
+  url_reader_timeout_seconds: 15
+  url_reader_max_redirects: 5
+  url_reader_allow_networks: []   # BOŞ bırakın. Sadece fake-IP VPN/proxy (örn. 198.18.0.0/15) kullanıyorsanız

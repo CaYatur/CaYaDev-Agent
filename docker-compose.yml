@@ -1,0 +1,16 @@
+# Opsiyonel. Ollama Windows'ta yerel çalışıyorsa config.yaml içinde
+# base_url: http://host.docker.internal:11434 kullanın.
+# Not: konteynerde arayüz isteği Docker ağından gelir; config.yaml'da
+# security.local_networks listesine Docker ağını (örn. 172.16.0.0/12) ekleyin
+# ve portu sadece 127.0.0.1'e açık bırakın (aşağıdaki gibi).
+services:
+  tilvar:
+    build: .
+    ports:
+      - "127.0.0.1:8800:8800"
+    volumes:
+      - ./config:/app/config
+      - ./data:/app/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
