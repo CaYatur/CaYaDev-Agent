@@ -17,7 +17,7 @@ jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Sürümü belirle
         id: ver
@@ -30,7 +30,7 @@ jobs:
           "num=$($v.Split('-')[0])" >> $env:GITHUB_OUTPUT
           Write-Host "Sürüm: $v"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -74,7 +74,7 @@ jobs:
           Compress-Archive -Path "dist/CaYaDev Agent" -DestinationPath "dist/CaYaDev-Agent-Portable-${{ steps.ver.outputs.version }}.zip"
           Get-ChildItem dist -File | Format-Table Name, Length
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: CaYaDev-Agent-${{ steps.ver.outputs.version }}
           path: |
