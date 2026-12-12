@@ -150,7 +150,8 @@ def html_to_text(page: str) -> tuple[str, str]:
 
 async def safe_fetch(url: str, *, allowed_ports, max_bytes: int, timeout: float, max_redirects: int,
                      resolver=None, transport=None, allow_networks=None,
-                     accept: str = "text/html,text/plain,application/json;q=0.9,*/*;q=0.5", ua: str = "") -> tuple[str, str, bytes]:
+                     accept: str = "text/html,text/plain,application/json;q=0.9,*/*;q=0.5", ua: str = "",
+                     extra_headers: dict | None = None) -> tuple[str, str, bytes]:
     """GET url following redirects manually; every hop is re-validated. Connects to the
     validated IP (Host header + TLS SNI keep the real name) so DNS rebinding cannot swap it."""
     current = url
@@ -164,6 +165,8 @@ async def safe_fetch(url: str, *, allowed_ports, max_bytes: int, timeout: float,
         pinned = urlunsplit((scheme, f"{ip_host}:{port}", parts.path or "/", parts.query, ""))
         default_port = 443 if scheme == "https" else 80
         headers = {"Host": host if port == default_port else f"{host}:{port}", "User-Agent": ua or UA, "Accept": accept}
+        if extra_headers:
+            headers.update(extra_headers)
         ext = {"sni_hostname": host} if scheme == "https" else {}
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, transport=transport) as c:
             async with c.stream("GET", pinned, headers=headers, extensions=ext) as r:
@@ -225,6 +228,11 @@ class UrlReaderTool(Tool):
         elif ct.startswith("text/") or ct in ("application/json", "application/xml"):
             title, text = "", raw
         else:
+            if ct.startswith("image/") or ct == "application/pdf":
+                what = "görsel" if ct.startswith("image/") else "PDF belgesi"
+                return ToolResult(content=f"Bu bir {what} ({ct}); url_reader yalnızca metin sayfalarını okur. Proje klasörüne "
+                                  "kaydetmek için download_file (url + hedef yol), görseli incelemek için view_image kullan.",
+                                  is_error=True)
             return ToolResult(content=f"Hata: desteklenmeyen içerik türü ({ct or 'bilinmiyor'}).", is_error=True)
         if len(text) > max_chars:
             text = text[:max_chars] + "\n…(kısaltıldı)"

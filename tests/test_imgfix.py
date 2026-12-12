@@ -25,10 +25,16 @@ def test_image_urls_in_result():
     assert "bad" not in d and "ok.jpg" in d and "https://a.com/p" not in d
 
 
-def test_fix_answer_images():
+def test_fix_answer_images_never_removes_or_replaces():
     ans = "Bak:\n![Drawn Path](https://cayadev.com/product-assets/cayadev-soundvisualizer/efd325e36db1/assets)\n![ok](" + FULL + ")\n![uydurma](https://evil.example/x.png)"
-    out = fix_answer_images(ans, [FULL])
-    assert out.count(FULL) == 2 and "evil.example" not in out and "/assets)" not in out
+    assert fix_answer_images(ans, [FULL]) == ans  # truncated / unknown links stay exactly as written
+
+
+def test_relative_image_resolved_only_with_known_page():
+    ans = "![a](img/logo.png) ![b](https://x.com/b.png)"
+    assert fix_answer_images(ans, []) == ans
+    out = fix_answer_images(ans, ["https://cayadev.com/product/x/en"])
+    assert "https://cayadev.com/product/x/img/logo.png" in out and "https://x.com/b.png" in out
 
 
 def test_validate_images(config, monkeypatch):

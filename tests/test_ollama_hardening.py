@@ -76,8 +76,19 @@ async def test_slow_prefill_is_not_a_timeout(monkeypatch):
 async def test_idle_timeout_cuts_a_stalled_stream(monkeypatch):
     stream = SlowStream([(0.01, chat_line("a")), (1.0, chat_line("b")), (0.01, chat_line("", True))])
     be = ollama(monkeypatch, lambda req: httpx.Response(200, stream=stream), first_token_timeout=5, idle_timeout=0.2)
+    # server still answers: an open, silent stream is not a stall (model may be buffering a tool call)
+    chunks = await run_chat(be)
+    assert "".join(c.text for c in chunks) == "ab"
+    assert any(c.silence for c in chunks)
+
+    async def dead():
+        return False
+    monkeypatch.setattr(be, "_alive", dead)
+    stream2 = SlowStream([(0.01, chat_line("a")), (1.0, chat_line("b")), (0.01, chat_line("", True))])
+    be2 = ollama(monkeypatch, lambda req: httpx.Response(200, stream=stream2), first_token_timeout=5, idle_timeout=0.2)
+    monkeypatch.setattr(be2, "_alive", dead)
     with pytest.raises(StreamStalled) as e:
-        await run_chat(be)
+        await run_chat(be2)
     assert "yanıt göndermedi" in str(e.value)
 
 

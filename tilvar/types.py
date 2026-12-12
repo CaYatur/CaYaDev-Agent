@@ -36,6 +36,9 @@ class BackendChunk:
     usage: dict[str, int] | None = None
     thinking: str = ""  # reasoning tokens (Ollama "thinking" field); never part of the answer
     notice: str = ""  # human readable status (e.g. "retrying"); no model content
+    activity: bool = False  # a line arrived from the server (even without visible text)
+    tool_progress: list[dict] | None = None  # partial native tool calls being built [{name, arguments}]
+    silence: float | None = None  # seconds since the last line while the stream is open
 
 
 @dataclass

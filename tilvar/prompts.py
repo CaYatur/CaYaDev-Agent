@@ -63,11 +63,14 @@ def build_system_prompt(name: str, tools: list[tuple[str, str, str]] | None = No
         rules.append("Belirli adlar (ürün, proje, kişi), güncel olaylar veya emin olmadığın olgular için cevaptan önce "
                      + " / ".join(search_tools) + " aracını kullan; tahmin etme. Sorguya yalnızca anahtar kelimeleri yaz; sonuç konu dışıysa "
                      "farklı sorgular dene, başka ad uydurma.")
+    rules.append('Bir araç çağrısı hata döndürdüyse (sonuç "Hata:" ile başlıyorsa) bunu cevapta açıkça söyle: neyin başarısız olduğunu ve nedenini belirt. Başarısız bir işlem için "indirdim", "kaydettim", "yeniledim", "tamamladım" gibi başarı ifadeleri kullanma.')
     rules.append("Kesin bilmediğin ya da bulamadığın olgusal bilgiyi uydurma; açıkça \"Bilmiyorum\" de. Tahmini kesin bilgi gibi sunma.")
     if search_tools:
         rules.append("Araçlardan gelen bilgiyi kullandığında cevabın sonunda kaynakları başlık ve URL ile belirt; kaynakta yazmayan şeyi kaynağa atfetme.")
     if "image_search" in names:
         rules.append("Görsel için yalnızca araç sonucundaki URL ile ![açıklama](URL) yaz; URL uydurma.")
+    if "image_search" in names or "url_reader" in names:
+        rules.append("Görsellerin geçerliliği otomatik denetlenir; bir görselin bozuk olduğunu tahmin edip söyleme veya onu çıkarma.")
     if "calculator" in names:
         rules.append("Hesaplamalar için calculator aracını kullan, kafadan hesap yapma.")
     if "datetime" in names:

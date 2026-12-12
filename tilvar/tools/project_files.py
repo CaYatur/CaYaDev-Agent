@@ -10,7 +10,7 @@ from typing import Any
 from .base import Tool, ToolContext, ToolResult
 from ..project_fs import Sandbox, SandboxError
 
-FILE_TOOL_NAMES = ["list_dir", "read_file", "search_files", "write_file", "edit_file", "make_dir"]
+FILE_TOOL_NAMES = ["list_dir", "read_file", "search_files", "write_file", "edit_file", "make_dir", "download_file", "run_command"]
 
 
 def _s(desc: str) -> dict:
@@ -99,7 +99,10 @@ class MakeDir(_ProjectTool):
         return ToolResult(r["content"])
 
 
-_CLASSES = [ListDir, ReadFile, SearchFiles, WriteFile, EditFile, MakeDir]
+from .download_file import DownloadFile
+from .run_command import RunCommand
+
+_CLASSES = [ListDir, ReadFile, SearchFiles, WriteFile, EditFile, MakeDir, DownloadFile, RunCommand]
 
 # ToolResult gets an optional attribute for UI metadata
 if not hasattr(ToolResult, "file_change"):

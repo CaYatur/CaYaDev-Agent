@@ -30,22 +30,31 @@ Ollama'da yüklü **tüm modeller** otomatik listelenir: Qwen, Gemma, Llama, Phi
 
 - **Masaüstü uygulaması:** Kendi penceresinde açılır (Microsoft Edge WebView2), sunucuyu arka planda kendisi başlatır, kapatınca durdurur. Tek tıkla kurulum, Başlat menüsü kısayolu, kaldırıcı.
 - **Sunucu tarafı araçlar:** web araması (DuckDuckGo, Bing, Mojeek, Wikipedia zinciri ve yedekleri), URL okuyucu (SSRF korumalı), görsel arama, hesap makinesi, tarih ve saat, kişisel notlar.
-- **Kaynaklı cevaplar ve görseller:** Cevabın altında katlanabilir kaynak listesi; okunan sayfalardaki görseller cevabın içinde galeri olarak gösterilir.
+- **Görsel görme (`view_image`):** Model bir web adresindeki ya da proje klasöründeki resmi açıp gerçekten görebilir (görsel destekli modellerle).
+- **Dosya indirme (`download_file`):** Herhangi bir türde dosyayı (görsel, belge, arşiv) proje klasörüne indirir; var olan dosyanın üzerine yazmaz, uzantı içerikle uyuşmuyorsa otomatik düzeltir. İndirilen dosyalar asla kendiliğinden çalıştırılmaz.
+- **Komut çalıştırma (`run_command`) ve onay kartları:** Model proje klasöründe PowerShell / cmd komutu çalıştırmak istediğinde sohbette bir **onay kartı** çıkar; sen onaylamadan hiçbir komut çalışmaz. Sohbet başına "Komutlar" seçeneğiyle "Onay iste" ya da "Onaysız çalıştır" seçilebilir; tehlikeli komutlar ve indirilen çalıştırılabilir dosyalar her zaman onay ister. Komut her zaman proje klasöründe (isteğe bağlı olarak onun bir alt klasöründe) çalışır ve onay kartında "Klasör: ..." olarak gösterilir. Ortam gizli değerlerden temizlenir, çıktı canlı akar, zaman aşımı vardır.
+- **Kaynaklı cevaplar ve görseller:** Cevabın altında tek satırlık, kapalı gelen "Kaynaklar" düğmesi (site simgeleri ve sayı); açınca cevapta kullanılan kaynaklar üstte, diğer arama sonuçları "Diğer sonuçlar" altında listelenir. Okunan sayfalardaki görseller cevabın içinde galeri olarak gösterilir; yüklenemeyen görselin yerine kaynak bağlantısı çıkar.
 - **Proje klasörü:** Sohbet başlamadan önce bir klasör seçilebilir (yerel Windows klasör penceresi). Dosya listeleme, okuma, arama, yazma ve düzenleme; her değişiklik için yedek ve "Geri al".
 - **Botlar:** Her bot tek bir kişi gibi davranır: tek sürekli zaman çizelgesi, otomatik özetleme, botlar arası görev gönderme, Görevler paneli, döngü algılama ve esnek mesaj sınırları (sınıra gelince durdurur, öldürmez).
 - **Ollama sağlamlığı:** boşta kalma tabanlı zaman aşımları, yeniden deneme, bağlam penceresi algılama ve otomatik sıkıştırma, uzun cevapların otomatik devamı, toleranslı araç çağrısı ayrıştırma, döngü algılama.
 - **Model ayarları:** sohbet başına model, düşünme (kapalı / açık, gpt-oss için seviye) ve bağlam penceresi (2K - 256K, KV bellek tahmini).
-- **Sohbet arayüzü:** akan cevap, düşünme kutuları, araç çağrısı kartları, kod blokları, tablolar, mesaj düzenleme ve yeniden oluşturma, Ctrl+K komut paleti, arka planda devam eden cevaplar, hız ve bağlam göstergeleri.
+- **Sohbet arayüzü:** akan cevap, düşünme kutuları, araç çağrısı kartları, kod blokları, tablolar, mesaj düzenleme ve yeniden oluşturma, her araç çağrısı arasındaki ara metinlerin korunması, **Durdur**'a basınca o ana kadar yapılanların "Durduruldu" etiketiyle saklanması, Ctrl+K komut paleti, arka planda devam eden cevaplar, hız ve bağlam göstergeleri.
 - **MCP:** Bilgisayarında çalışan yerel MCP sunucularını (npx / uvx) tek ekrandan bağlama.
 - **OpenAI uyumlu API:** `/v1/chat/completions` ve `/v1/models`; OpenAI istemcisi kullanan her uygulama sadece adresi değiştirerek bağlanır. Araçları yine sunucu çalıştırır.
 
 ## Ekran görüntüleri
 
-| Görselli cevap | Botlar ve Görevler |
+<p align="center"><img src="docs/screenshots/06-desktop.png" alt="Masaüstü uygulaması" width="900"><br><sub>Windows masaüstü uygulaması (görselli cevap)</sub></p>
+
+| Kaynaklar (kapalı) | Kaynaklar (açık) |
 | --- | --- |
-| <img src="docs/screenshots/03-images.png" alt="Görselli cevap" width="440"> | <img src="docs/screenshots/04-bots.png" alt="Botlar ve Görevler paneli" width="440"> |
-| **Model ayarları** | |
-| <img src="docs/screenshots/05-model-settings.png" alt="Model seçici ve ayarları" width="440"> | |
+| <img src="docs/screenshots/02-search-sources.png" alt="Web araması, kapalı kaynaklar satırı" width="440"> | <img src="docs/screenshots/02b-sources-open.png" alt="Açılmış kaynak listesi" width="440"> |
+| **Komut onay kartı** | **Cevaplarda görsel galerisi** |
+| <img src="docs/screenshots/07-approval.png" alt="run_command onay kartı" width="440"> | <img src="docs/screenshots/03-images.png" alt="Görsel galerisi" width="440"> |
+| **Botlar ve Görevler** | **Model ayarları** |
+| <img src="docs/screenshots/04b-tasks.png" alt="Görevler paneli" width="440"> | <img src="docs/screenshots/05-model-settings.png" alt="Düşünme ve bağlam penceresi ayarları" width="440"> |
+| **Model seçici** | **Botlar** |
+| <img src="docs/screenshots/05-model-picker.png" alt="Model seçici" width="440"> | <img src="docs/screenshots/04-bots.png" alt="Bot sohbeti" width="440"> |
 
 ## Gereksinimler
 
@@ -146,7 +155,7 @@ Model araçları sunucuda kendisi çalıştırır; isterseniz kendi araçların�
 - Sunucu varsayılan olarak yalnızca `127.0.0.1` adresini dinler. Sohbet arayüzü ve ayarlar (`/ui/api/*`) sadece bu bilgisayardan erişilebilir.
 - `/v1` API'si API anahtarı ister; anahtar başına hız sınırı ve araç izinleri vardır. Hassas araçlar (dosyalar, MCP) varsayılan olarak API anahtarlarına kapalıdır.
 - URL okuyucu yerel ağ ve özel IP adreslerine gitmez (SSRF koruması), boyut ve yönlendirme sınırları vardır.
-- Dosya araçları sadece seçilen proje klasöründe çalışır; silme, taşıma ve kabuk komutu yoktur. `.env`, anahtar dosyaları, uygulamanın kendi `config.yaml` dosyası ve veri klasörü engellenir. Her değişiklik yedeklenir.
+- Dosya araçları sadece seçilen proje klasöründe çalışır; silme ve taşıma yoktur. Komut çalıştırma yalnızca proje klasöründe ve varsayılan olarak her komut için senin onayınla çalışır; `/v1` API'sine kapalıdır. `.env`, anahtar dosyaları, uygulamanın kendi `config.yaml` dosyası ve veri klasörü engellenir. Her değişiklik yedeklenir.
 - Loglarda API anahtarları ve gizli değerler maskelenir.
 - `config.yaml` ve `data/` klasörü kişisel bilgiler içerebilir; depoya eklemeyin (`.gitignore` bunları dışarıda bırakır).
 
@@ -165,11 +174,11 @@ python -m pytest -q
 
 ## English
 
-**CaYaDev Agent** is a local AI agent for [Ollama](https://ollama.com) models. It runs tools on the server side (web search, URL reader, image search, calculator, date/time, project-folder file tools, local MCP servers), shows sourced answers with image galleries, supports multi-bot workflows with a task panel, and exposes an **OpenAI-compatible API** (`/v1/chat/completions`, `/v1/models`). The UI is in Turkish.
+**CaYaDev Agent** is a local AI agent for [Ollama](https://ollama.com) models. It runs tools on the server side (web search, URL reader, image search and `view_image`, `download_file`, calculator, date/time, project-folder file tools, `run_command` with approval cards, local MCP servers), shows sourced answers with image galleries, supports multi-bot workflows with a task panel, and exposes an **OpenAI-compatible API** (`/v1/chat/completions`, `/v1/models`). The UI is in Turkish.
 
 - **Install (Windows):** download `CaYaDev-Agent-Setup-<version>.exe` from [Releases](https://github.com/CaYatur/CaYaDev-Agent/releases/latest). Per-user install, no admin rights. The installer is not code-signed, so SmartScreen may warn: *More info > Run anyway*. A portable zip is also provided.
 - **Requirements:** Ollama with at least one model (e.g. `ollama pull qwen3.5:4b`); WebView2 Runtime for the desktop app (built into Windows 11).
 - **Data:** `%LOCALAPPDATA%\CaYaDev Agent` (override with `CAYADEV_HOME`). The desktop app listens on `127.0.0.1:8810` by default.
 - **From source:** Python 3.11+, `pip install -r requirements.txt`, `python -m tilvar` (web UI at http://127.0.0.1:8800). Desktop window: `pip install -r requirements-desktop.txt`, `python -m desktop`.
-- **Security:** binds to localhost only, the UI API is local-only, `/v1` requires API keys, SSRF-protected URL reader, sandboxed file tools without delete/shell.
+- **Security:** binds to localhost only, the UI API is local-only, `/v1` requires API keys, SSRF-protected URL reader, sandboxed file tools without delete, and shell commands only after per-command approval in the local UI.
 - **License:** MIT © 2026 Çağan Turgut / CaYaDev.

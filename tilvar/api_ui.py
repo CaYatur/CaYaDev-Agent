@@ -306,6 +306,9 @@ async def rename(cid: str, request: Request):
         fields["think"] = _norm_think_setting(body["think"]) or ""
     if "num_ctx" in body:
         fields["num_ctx"] = _norm_num_ctx(body["num_ctx"])
+    if "auto_commands" in body:
+        v = body["auto_commands"]
+        fields["auto_commands"] = None if v is None else (1 if v else 0)
     db.update_conversation(cid, **fields)
     return {"ok": True, "conversation": _conv_out(db.get_conversation(cid), request.app.state.tilvar.config)}
 
@@ -522,7 +525,11 @@ async def _chat(request: Request, body: dict):
         yield sse({"type": "conversation", "id": cid, "run_id": run_id})
         if blind_images:
             yield sse({"type": "notice", "text": f"Seçili model ({model}) görselleri göremiyor; eklenen resimler modele iletilmedi. Görsel destekli bir model seçin."})
-        acc, thinking, last_stats, finished = "", "", None, False
+        acc, thinking, last_stats, finished, saved_final = "", "", None, False, False
+        partial: list[dict] = []  # produced messages so far (for Stop / disconnect)
+        step_txt = ""
+        pend_calls: list[dict] = []
+        pend_think = ""
         think_ts: dict[int, list[float]] = {}  # step -> [first, last] timestamp of its thinking
         slot = None
         if rc is not None:
@@ -560,10 +567,13 @@ async def _chat(request: Request, body: dict):
                         st.bots.log("result", bot["id"], ev.get("content") or "", {"from_user": True}, cid, rc.root_id)
                 if t == "delta":
                     acc += ev["text"]
+                    step_txt += ev["text"]
                 elif t == "reset":
                     acc, thinking = "", ""
+                    step_txt = ""
                 elif t == "thinking":
                     thinking += ev["text"]
+                    pend_think += ev["text"]
                     now = time.monotonic()
                     think_ts.setdefault(int(ev.get("step") or 0), [now, now])[1] = now
                 elif t == "stats":
@@ -575,15 +585,38 @@ async def _chat(request: Request, body: dict):
                         upto_id = rows_after[covered - 1]["id"]
                         st.db.set_summary(cid, ev["text"], upto_id)
                         ev = {**ev, "upto": upto_id}
+                if t == "tool_call":
+                    pend_calls.append({"id": ev["id"], "type": "function", "function": {"name": ev["name"], "arguments": ev.get("arguments") or ""}})
+                elif t == "tool_result":
+                    if pend_calls:
+                        am: dict[str, Any] = {"role": "assistant", "content": step_txt.strip() or None, "tool_calls": pend_calls}
+                        if pend_think.strip():
+                            am["_thinking"] = pend_think
+                        partial.append(am)
+                        pend_calls, step_txt, pend_think = [], "", ""
+                    tm: dict[str, Any] = {"role": "tool", "tool_call_id": ev.get("id"), "name": ev.get("name"), "content": ev.get("content")}
+                    if ev.get("thumb"):
+                        tm["_thumb"] = ev["thumb"]
+                    if ev.get("saved_path"):
+                        tm["_saved_path"] = ev["saved_path"]
+                    if ev.get("file_change"):
+                        tm["_file_change"] = ev["file_change"]
+                    partial.append(tm)
                 if t == "final":
                     finished = True
                     new = ev["new_messages"]
                     for i, m in enumerate(new):
                         last = i == len(new) - 1
                         m = dict(m)
-                        fc = m.pop("_file_change", None)
-                        th = m.pop("_thinking", None)  # reasoning text lives in meta only; it is never sent back to the model
                         meta: dict[str, Any] = {}
+                        fc = m.pop("_file_change", None)
+                        _th = m.pop("_thumb", None)
+                        if _th:
+                            meta["thumb"] = _th
+                        _sp = m.pop("_saved_path", None)
+                        if _sp:
+                            meta["saved_path"] = _sp
+                        th = m.pop("_thinking", None)  # reasoning text lives in meta only; it is never sent back to the model
                         if fc:
                             meta["file_change"] = fc
                         if m["role"] == "assistant" and th:
@@ -600,6 +633,7 @@ async def _chat(request: Request, body: dict):
                             if ev.get("metrics"):
                                 meta["metrics"] = ev["metrics"]
                         st.db.add_message(cid, m, sources=ev["sources"] if last else None, meta=meta or None)
+                    saved_final = True
                     yield sse({k: v for k, v in ev.items() if k != "new_messages"})
                 else:
                     yield sse(ev)
@@ -611,7 +645,14 @@ async def _chat(request: Request, body: dict):
         except Exception:
             log.exception("UI sohbet hatası")
             finished = True
-            yield sse({"type": "error", "message": "Sunucu hatası oluştu."})
+            if not saved_final and acc.strip():
+                # never lose a streamed answer: keep the text and attach an error note
+                try:
+                    st.db.add_message(cid, {"role": "assistant", "content": acc}, meta={"error": True})
+                    saved_final = True
+                except Exception:  # noqa: BLE001
+                    log.exception("kısmi yanıt kaydedilemedi")
+            yield sse({"type": "error", "message": "Sunucu hatası oluştu." + (" Yanıt metni kaydedildi." if saved_final and acc.strip() else "")})
         finally:
             st.runs.pop(run_id, None)
             if gsem is not None:
@@ -628,10 +669,39 @@ async def _chat(request: Request, body: dict):
             await gen.aclose()  # closes the agent run -> closes the HTTP stream to Ollama (generation stops)
             if not finished and (acc.strip() or thinking.strip()):
                 # Stop button / client disconnect: keep what was generated so far (answer and reasoning)
-                meta: dict[str, Any] = {"stopped": True}
-                if thinking.strip():
-                    meta["thinking"] = thinking
-                st.db.add_message(cid, {"role": "assistant", "content": acc}, meta=meta)
+                if pend_calls:
+                    am = {"role": "assistant", "content": step_txt.strip() or None, "tool_calls": pend_calls}
+                    partial.append(am)
+                    step_txt = ""
+                if step_txt.strip() or not partial or partial[-1].get("role") != "assistant" or True:
+                    partial.append({"role": "assistant", "content": step_txt})
+                for m in partial:
+                    m = dict(m)
+                    meta = {}
+                    th = m.pop("_thinking", None)
+                    if th:
+                        meta["thinking"] = th
+                    for k, mk in (("_thumb", "thumb"), ("_saved_path", "saved_path"), ("_file_change", "file_change")):
+                        v = m.pop(k, None)
+                        if v:
+                            meta[mk] = v
+                    if m.get("role") == "assistant" and m == partial[-1]:
+                        meta["stopped"] = True
+                        if thinking.strip() and not meta.get("thinking"):
+                            meta["thinking"] = thinking
+                    st.db.add_message(cid, m, meta=meta or None)
+                # mark the last assistant message as stopped
+                try:
+                    rows_ = st.db.get_messages(cid)
+                    last_a = [r for r in rows_ if r["role"] == "assistant"]
+                    if last_a:
+                        mt = dict(last_a[-1].get("meta") or {})
+                        mt["stopped"] = True
+                        if thinking.strip() and not mt.get("thinking") and not any((r.get("meta") or {}).get("thinking") for r in last_a[-len(partial):]):
+                            mt["thinking"] = thinking
+                        st.db.execute("UPDATE messages SET meta=? WHERE id=?", (json.dumps(mt, ensure_ascii=False), last_a[-1]["id"]))
+                except Exception:  # noqa: BLE001
+                    log.exception("durduruldu işareti yazılamadı")
                 log.info("Üretim kullanıcı tarafından durduruldu (cid=%s, %d karakter)", cid, len(acc))
             getattr(st, "run_cid", {}).pop(run_id, None)
 
@@ -717,7 +787,9 @@ def mark_interrupted_runs(db) -> int:
 @router.get("/runs")
 async def list_runs(request: Request):
     st = request.app.state.tilvar
-    return {"runs": [{"run_id": b.run_id, "conversation_id": b.cid, "status": b.status, "bot": b.is_bot, "events": len(b.chunks),
+    from .commands import HUB
+    _waiting = {x["conversation_id"] for x in HUB.list()}
+    return {"approvals": sorted(_waiting), "runs": [{"awaiting_approval": b.cid in _waiting, "run_id": b.run_id, "conversation_id": b.cid, "status": b.status, "bot": b.is_bot, "events": len(b.chunks),
                       "started": b.started} for b in st.run_bufs.values() if not b.done]}
 
 
@@ -968,6 +1040,14 @@ async def put_tool_options(name: str, request: Request):
 async def put_agent(request: Request):
     st = request.app.state.tilvar
     body = await request.json()
+    if "download_max_mb" in body:
+        try:
+            body["download_max_bytes"] = max(0, int(float(body.pop("download_max_mb")))) * 1024 * 1024
+        except (TypeError, ValueError):
+            body.pop("download_max_mb", None)
+    for k in ("auto_run_commands", "summarize", "chitchat_no_tools"):
+        if isinstance(body.get(k), str):
+            body[k] = body[k].lower() == "true"
     cfg = st.config.model_copy(deep=True)
     try:
         cfg.agent = cfg.agent.model_validate({**cfg.agent.model_dump(), **body})
@@ -1088,4 +1168,21 @@ async def delete_key(kid: str, request: Request):
     if not request.app.state.tilvar.keys.delete(kid):
         raise HTTPException(404, "Anahtar bulunamadı.")
     log.info("API anahtarı silindi: %s", kid)
+    return {"ok": True}
+
+
+# ---------------- run_command approvals ----------------
+@router.get("/approvals")
+async def list_approvals(request: Request):
+    from .commands import HUB
+    return {"approvals": HUB.list()}
+
+
+@router.post("/approvals/{aid}")
+async def decide_approval(aid: str, request: Request):
+    from .commands import HUB
+    body = await request.json()
+    ok = HUB.resolve(aid, bool(body.get("approve")))
+    if not ok:
+        raise HTTPException(404, "Onay isteği bulunamadı veya süresi geçti.")
     return {"ok": True}

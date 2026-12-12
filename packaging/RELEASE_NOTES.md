@@ -2,6 +2,15 @@
 
 Ollama ile çalışan, araçlarını kendi çalıştıran yerel yapay zekâ ajanı. Artık Windows masaüstü uygulaması olarak da kurulabiliyor.
 
+### Öne çıkanlar
+- Windows masaüstü uygulaması: kendi penceresinde açılır, sunucuyu kendisi başlatır ve kapatır.
+- Yeni araçlar: `view_image` (resmi görme), `download_file` (her türden dosya indirme), `run_command` (proje klasöründe komut çalıştırma; her komut için onay kartı, sohbet başına "Komutlar" ayarı).
+- Yeni kaynaklar görünümü: kapalı tek satır, açınca kullanılan kaynaklar ve "Diğer sonuçlar".
+- Araç çağrıları arasındaki ara cevap metinleri korunur; Durdur ile kesilen cevap o ana kadarki işleriyle "Durduruldu" etiketiyle kalır.
+- `run_command` komutları proje klasöründe çalışır, onay kartında "Klasör: ..." görünür.
+- Görseller kaldırılmaz (yüklenemezse yedek kutu), bağlam sıkıştırma notu, takılma ve boşta kalma işleme iyileştirmeleri.
+- Botlar, görevler paneli, mesaj düzenleme, arka planda devam eden cevaplar.
+
 ### İndirme
 - **CaYaDev-Agent-Setup-{{VERSION}}.exe**: Windows kurulum dosyası (yönetici izni gerekmez, kullanıcıya kurulur).
 - **CaYaDev-Agent-Portable-{{VERSION}}.zip**: Kurulumsuz sürüm; klasörü açıp `CaYaDev Agent.exe` çalıştırın.

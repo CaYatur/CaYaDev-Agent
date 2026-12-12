@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 import logging
 import time
 import uuid
@@ -38,6 +39,31 @@ from .tools.validate import coerce_and_validate, signature
 from .types import (BackendError, ContextOverflow, Source, ToolCall, ToolCallParseError, ToolsNotSupported)
 
 log = logging.getLogger("tilvar.agent")
+
+
+WRITE_TOOLS = {"download_file", "write_file", "edit_file", "make_dir"}
+_SUCCESS_RE = re.compile(
+    r"(indirdim|indirildi|kaydettim|kaydedildi|yeniledim|yenilendi|güncelledim|güncellendi|oluşturdum|oluşturuldu|"
+    r"tamamladım|tamamlandı|ekledim|yazdım|başarıyla|başarılı)", re.IGNORECASE)
+_FAIL_RE = re.compile(r"(başarısız|hata|indirilemedi|kaydedilemedi|olmadı|yapılamadı|tamamlanamadı)", re.IGNORECASE)
+
+
+def failed_write_note(final_text: str, produced: list) -> str | None:
+    """If a file-writing tool failed this turn and the answer claims success without mentioning failure, return a note."""
+    failed = []
+    for m in produced:
+        if not isinstance(m, dict) or m.get("role") != "tool" or m.get("name") not in WRITE_TOOLS:
+            continue
+        c = str(m.get("content") or "")
+        if m.get("_tool_error") or c.lstrip().startswith("Hata") or c.startswith("Kullanıcı reddetti"):
+            line = c.strip().splitlines()[0][:160] if c.strip() else "hata"
+            failed.append(f"{m.get('name')}: {line}")
+    if not failed or not final_text:
+        return None
+    if not _SUCCESS_RE.search(final_text) or _FAIL_RE.search(final_text):
+        return None
+    return "Not: Bu yanıtta başarılı gibi anlatılan işlemlerden bazıları başarısız oldu. Başarısız araç çağrıları: " + "; ".join(failed)
+
 
 
 class Deadline:
@@ -70,6 +96,14 @@ class Deadline:
 
     def expired(self) -> bool:
         return time.monotonic() >= self.at
+
+
+def _strip_viewed_images(msgs: list) -> None:
+    """Replace images attached by view_image with a text placeholder (keeps small contexts small)."""
+    for i, m in enumerate(msgs):
+        if isinstance(m, dict) and m.get("_viewed") and isinstance(m.get("content"), list):
+            label = next((p.get("text", "") for p in m["content"] if isinstance(p, dict) and p.get("type") == "text"), "")
+            msgs[i] = {"role": "user", "content": (label or "[view_image]") + " (görsel daha önce incelendi; yer tutucu)"}
 
 
 class AgentTimeout(BackendError):
@@ -304,7 +338,7 @@ class Agent:
 
     def _result_limit(self, ctx_total: int) -> int:
         # keep one tool result well below the context so compaction does not run after every step
-        return max(1500, min(self.config.agent.max_tool_result_chars, int(ctx_total * 1.2)))
+        return max(1200, min(self.config.agent.max_tool_result_chars, int(ctx_total * 0.5)))
 
     async def _run_tool(self, tool: Tool, call: ToolCall, args: dict, principal: Principal, remaining: float,
                         result_limit: int, context_extra: dict | None = None) -> ToolResult:
@@ -312,7 +346,8 @@ class Agent:
         t0 = time.monotonic()
         ctx = ToolContext(principal=principal, config=cfg, options=cfg.tool_settings(tool.name).options,
                           services={**self.services, **(context_extra or {})})
-        timeout = max(0.1, min(getattr(tool, "timeout", None) or cfg.agent.tool_timeout_seconds, remaining))
+        timeout = max(0.1, min(getattr(tool, "timeout", None) or cfg.agent.tool_timeout_seconds,
+                               remaining if not getattr(tool, "timeout", None) else 1e9))
         try:
             res = await asyncio.wait_for(tool.run(args, ctx), timeout=timeout)
         except asyncio.TimeoutError:
@@ -401,12 +436,22 @@ class Agent:
                     emit_visible(parser.feed(s))
 
         try:
-            async with asyncio.timeout(remaining):
+            async with contextlib.AsyncExitStack():
                 stream = backend.stream_chat(model.backend_model, send_msgs, send_tools, options)
                 async with contextlib.aclosing(stream):
                     async for chunk in stream:
+                        if getattr(deadline, "hard", None) is not None and time.monotonic() > deadline.hard:
+                            raise AgentTimeout()
                         if chunk.notice:
                             yield {"type": "notice", "text": chunk.notice}
+                        if chunk.silence is not None:
+                            pending_events.append({"type": "working", "seconds": int(chunk.silence)})
+                        if chunk.tool_progress:
+                            for i, tp in enumerate(chunk.tool_progress):
+                                args = tp.get("arguments") or ""
+                                pending_events.append({"type": "tool_progress", "index": i, "name": tp.get("name") or "",
+                                                       "bytes": len(args.encode("utf-8")), "lines": args.count(chr(92) + "n") + args.count(chr(10)) + 1,
+                                                       "preview": args[-4000:] if (tp.get("name") in ("write_file", "edit_file")) else ""})
                         if chunk.thinking:
                             think_text += chunk.thinking
                             pending_events.append({"type": "thinking", "text": chunk.thinking})
@@ -527,6 +572,9 @@ class Agent:
         for name in client_tools:  # caller's own tool with the same name wins
             server_tools.pop(name, None)
             extra.pop(name, None)
+        if not vision:
+            server_tools.pop("view_image", None)  # view_image only for vision-capable models
+            extra.pop("view_image", None)
         all_names = list(server_tools) + list(extra) + list(client_tools)
         adapter.known = text_adapter.known = set(all_names)
         tool_choice = req.tool_choice
@@ -564,8 +612,8 @@ class Agent:
                 tree = tree[:4000] + "\n... (kısaltıldı)"
             note = (f"[Proje klasörü]\nBu sohbetin proje klasörü: {proj_sb.root.name} ({proj_sb.root}).\n"
                     "Dosya araçları (list_dir, read_file, search_files, write_file, edit_file, make_dir) yalnızca bu klasör içinde çalışır; "
-                    "yolları bu klasöre göre göreli ver (ör. src/main.py). Silme, taşıma ve komut çalıştırma aracı yoktur. "
-                    "Dosya değiştirmeden önce gerekirse read_file ile içeriği oku.\nKlasör yapısı (derinlik 2):\n" + tree)
+                    "yolları bu klasöre göre göreli ver (ör. src/main.py). Silme ve taşıma aracı yoktur. run_command ile bu klasörde komut çalıştırabilirsin (varsayılan olarak kullanıcı her komutu onaylar); yazdığın Python betiklerini ve testleri 'python dosya.py' veya 'python -m pytest' ile çalıştırıp çıktıya göre düzeltebilirsin. "
+                    "Dosya değiştirmeden önce gerekirse read_file ile içeriği oku. Web'den herhangi bir dosyayı kaydetmek için download_file(url, path) kullan (her dosya türü indirilebilir; uzantı içerikle uyuşmazsa doğru uzantıyla kaydedilir, dönen gerçek yolu kullan); url_reader ikili dosyaları okuyamaz. Görseli incelemek için (görsel destekli modelde) view_image kullan.\nKlasör yapısı (derinlik 2):\n" + tree)
             if convo and convo[0].get("role") == "system":
                 convo[0] = {**convo[0], "content": (convo[0].get("content") or "") + "\n\n" + note}
             else:
@@ -576,7 +624,18 @@ class Agent:
         usage = {"prompt_tokens": 0, "completion_tokens": 0}
         max_steps = max(1, a.max_steps)
         result_limit = self._result_limit(ctx_total)
-        proj_ctx = {"project_dir": req.project_dir} if proj_sb is not None else None
+        _cmd_conv = self.services.get("db").get_conversation(req.project_cid) if (req.project_cid and self.services.get("db")) else None
+        _ov = (_cmd_conv or {}).get("auto_commands")
+        proj_ctx = {"project_dir": req.project_dir, "run_cid": req.project_cid,
+                    "auto_commands": bool(_ov) if _ov is not None else bool(getattr(a, "auto_run_commands", False)),
+                    "approvals_enabled": bool(req.project_local)} if proj_sb is not None else None
+        _evq: asyncio.Queue = asyncio.Queue()
+        if proj_ctx is None and "run_command" in extra:
+            proj_ctx = {"run_cid": req.project_cid, "auto_commands": bool(getattr(a, "auto_run_commands", False)),
+                        "approvals_enabled": bool(req.project_local)}
+        if proj_ctx is not None:
+            proj_ctx["emit"] = _evq.put_nowait
+        _streaming_tools = proj_ctx is not None
         step = 0
         final_text = ""
         finish = "stop"
@@ -826,8 +885,9 @@ class Agent:
                 if err:
                     log.warning("tool_error principal=%s tool=%s reason=invalid_args", principal.name, c.name)
                     return ToolResult(content=err, is_error=True)
+                _cx = {**proj_ctx, "call_id": c.id} if proj_ctx is not None else proj_ctx
                 res = await self._run_tool(tool, c, args, principal, deadline - time.monotonic(), result_limit,
-                                           context_extra=proj_ctx)
+                                           context_extra=_cx)
                 if not res.is_error and tool.is_mutating(args):
                     sig = c.name + "|" + c.arguments
                     own = loop_counts.get(sig, 0)
@@ -845,7 +905,24 @@ class Agent:
                     return ToolResult(content=f"Hata: araç çalışırken hata oluştu ({type(e).__name__}).", is_error=True)
 
             if a.parallel_tool_calls:
-                results = await asyncio.gather(*(safe_one(c) for c in server_calls))
+                if _streaming_tools:
+                    results = []
+                    for c in server_calls:
+                        _task = asyncio.ensure_future(safe_one(c))
+                        while True:
+                            _w = asyncio.ensure_future(_evq.get())
+                            done, _ = await asyncio.wait({_task, _w}, return_when=asyncio.FIRST_COMPLETED)
+                            if _w in done:
+                                yield _w.result()
+                            else:
+                                _w.cancel()
+                            if _task in done:
+                                while not _evq.empty():
+                                    yield _evq.get_nowait()
+                                break
+                        results.append(_task.result())
+                else:
+                    results = await asyncio.gather(*(safe_one(c) for c in server_calls))
             else:
                 results = [await safe_one(c) for c in server_calls]
             result_msgs = []
@@ -858,6 +935,15 @@ class Agent:
                 rm = {"role": "tool", "tool_call_id": c.id, "name": c.name, "content": res.content}
                 ev_out = {"type": "tool_result", "id": c.id, "name": c.name, "content": res.content,
                           "is_error": res.is_error, "sources": [s.to_dict() for s in res.sources]}
+                _img = getattr(res, "image", None)
+                if _img:
+                    ev_out["thumb"] = _img.get("thumb")
+                    rm["_thumb"] = _img.get("thumb")
+                _sp = getattr(res, "saved_path", None)
+                if _sp:
+                    ev_out["saved_path"] = rm["_saved_path"] = _sp
+                if res.is_error:
+                    rm["_tool_error"] = True
                 fc = getattr(res, "file_change", None)
                 if fc:
                     rm["_file_change"] = fc
@@ -882,33 +968,60 @@ class Agent:
                 yield self._final(model.id, parsed.content or "", "tool_calls", client_calls, sources, usage, step,
                                   produced, visible_assistant, summary_event, last_ctx, metrics=mk_metrics())
                 return
+            # images viewed earlier were already shown to the model once: replace them with a short placeholder
+            _strip_viewed_images(convo)
+            _strip_viewed_images(produced)
             convo.append(assistant_msg)
             convo.extend({k: v for k, v in m.items() if k != "_file_change"} for m in result_msgs)
             produced.append({**assistant_msg, **_take_think()})
             produced.extend(result_msgs)
+            _viewed = [v for v in (getattr(r_, "image", None) for r_ in (results if server_calls else [])) if v and v.get("data_url")]
+            if _viewed and vision:
+                vm = {"role": "user", "_viewed": True, "content": [
+                    {"type": "text", "text": "[view_image] Açtığın resim(ler): " + ", ".join(v["label"] for v in _viewed)}]
+                    + [{"type": "image_url", "image_url": {"url": v["data_url"]}} for v in _viewed]}
+                convo.append(vm)
+                produced.append(vm)
 
+        produced[:] = [m for m in produced if not (isinstance(m, dict) and m.get("_viewed"))]  # viewed images are transient
         if timed_out and not final_text.strip():
             gathered = [m for m in produced if m.get("role") == "tool" and (m.get("content") or "").strip()]
             final_text = partial.strip() or ("Süre sınırına ulaşıldığı için yanıt tamamlanamadı." + (
                 " O ana kadar toplanan son araç sonucu:\n\n" + (gathered[-1].get("content") or "")[:1500] if gathered else ""))
             produced.append({"role": "assistant", "content": final_text})
             yield {"type": "notice", "text": "Süre sınırına ulaşıldı; yanıt elde edilen bilgilerle kapatıldı."}
-        if final_text and "![" in final_text:
-            from .tools.imgcheck import fix_answer_images, image_urls_in_result, validate_images
-            cand = []
-            for m in list(history) + list(produced):
-                if m.get("role") == "tool":
-                    cand += image_urls_in_result(m.get("name") or "", m.get("content") or "")
-            if cand:
-                ok = await validate_images(cand, self.services, self.config, cap=16)
-                cand = [u for u in cand if ok.get(u)]
-            fixed_text = fix_answer_images(final_text, cand)
-            if fixed_text != final_text:
-                final_text = fixed_text
+        try:
+            if final_text and "![" in final_text:
+                # images are never removed or replaced; only relative URLs are made absolute using the page that was read
+                from .tools.imgcheck import fix_answer_images
+                bases = []
+                for m in list(history) + list(produced):
+                    if m.get("role") == "tool" and m.get("name") == "url_reader":
+                        mm = re.search(r"https?://[^\s)\]}>\"']+", str(m.get("content") or "")[:400])
+                        if mm:
+                            bases.append(mm.group(0))
+                fixed_text = fix_answer_images(final_text, bases[-1:])
+                if fixed_text != final_text:
+                    final_text = fixed_text
+                    for m in reversed(produced):
+                        if m.get("role") == "assistant" and not m.get("tool_calls"):
+                            m["content"] = final_text
+                            break
+        except Exception:  # noqa: BLE001 - post-processing must never lose the streamed answer
+            log.exception("answer image post-processing failed; keeping original text")
+        try:
+            note = failed_write_note(final_text, produced)
+            if note:
+                final_text = final_text.rstrip() + "\n\n" + note
                 for m in reversed(produced):
                     if m.get("role") == "assistant" and not m.get("tool_calls"):
                         m["content"] = final_text
                         break
+        except Exception:  # noqa: BLE001
+            log.exception("failed-tool note check failed")
+        for m in produced:
+            if isinstance(m, dict):
+                m.pop("_tool_error", None)
         yield self._final(model.id, final_text, "length" if finish == "length" else "stop", [], sources, usage,
                           step, produced, None, summary_event, last_ctx, metrics=mk_metrics())
 

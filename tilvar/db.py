@@ -43,7 +43,7 @@ class Database:
         self._conn.executescript(SCHEMA)
         for col, typ in (("summary", "TEXT"), ("summary_upto", "INTEGER"), ("model", "TEXT"), ("think", "TEXT"),
                          ("num_ctx", "INTEGER"),
-                         ("project_dir", "TEXT")):  # migrations: persisted auto-summary + per-conversation model/think/num_ctx
+                         ("project_dir", "TEXT"), ("auto_commands", "INTEGER")):  # migrations: persisted auto-summary + per-conversation model/think/num_ctx
             try:
                 self._conn.execute(f"ALTER TABLE conversations ADD COLUMN {col} {typ}")
             except sqlite3.OperationalError:
@@ -101,7 +101,7 @@ class Database:
 
     def update_conversation(self, cid: str, **fields) -> None:
         """Set per-conversation settings: model, think ("" = default), num_ctx (None = default)."""
-        cols = [k for k in ("model", "think", "num_ctx", "project_dir") if k in fields]
+        cols = [k for k in ("model", "think", "num_ctx", "project_dir", "auto_commands") if k in fields]
         if not cols:
             return
         self.execute("UPDATE conversations SET " + ", ".join(f"{c}=?" for c in cols) + " WHERE id=?",

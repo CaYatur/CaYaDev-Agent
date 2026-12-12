@@ -589,7 +589,7 @@ body.lb-open{overflow:hidden}
 .pd-item,.pr-item{display:flex;align-items:center;gap:9px;width:100%;text-align:left;background:none;border:0;color:var(--text);padding:7px 9px;border-radius:8px;cursor:pointer;font:13px var(--font)}
 .pd-item:hover,.pr-item:hover{background:var(--ink-3)}
 .pd-item .ico,.pr-item .ico{width:15px;height:15px;color:var(--mute);flex:none}
-.pd-item .pd-go{margin-left:auto;width:13px;height:13px;transform:rotate(-90deg);opacity:.6}
+.pd-item .pd-go{margin-left:auto;width:13px;height:13px;opacity:.6}
 .pd-item.up{color:var(--mute)}
 .pd-empty,.pr-empty{padding:10px;font-size:12.5px}
 .pr-title{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);padding:6px 9px}
@@ -893,3 +893,42 @@ li.conv.pending{opacity:.85}
 .src-row small{color:var(--dim);font-size:11.5px;white-space:nowrap;flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis}
 .src-div{display:flex;align-items:center;gap:8px;margin:4px 8px 2px;color:var(--dim);font-size:10.5px;text-transform:uppercase;letter-spacing:.06em}
 .src-div:after{content:"";flex:1;height:1px;background:var(--line)}
+.compaction-sum { color: var(--muted, #8a8a8a); font-size: 12px; margin: 4px 0 0; }
+.compaction-sum summary { cursor: pointer; list-style: none; opacity: .75; }
+.compaction-sum summary::-webkit-details-marker { display: none; }
+.compaction-sum summary::before { content: "+ "; }
+.compaction-sum[open] summary::before { content: "- "; }
+.compaction-list { margin: 2px 0 2px 14px; padding: 0; opacity: .75; }
+.t-thumb { display: block; max-width: 240px; max-height: 180px; margin: 6px 0; border-radius: 6px; border: 1px solid var(--line, #2a2a2e); }
+.approval { border: 1px solid var(--line, #2a2a2e); border-radius: 8px; padding: 10px 12px; margin: 6px 0 10px; }
+.approval .ap-title { font-weight: 600; margin-bottom: 6px; }
+.approval .ap-cmd { white-space: pre-wrap; margin: 0 0 8px; }
+.approval .ap-reason { font-size: 12px; margin-bottom: 8px; }
+.approval .ap-btns { display: flex; gap: 8px; }
+.approval.done .ap-btns { display: none; }
+.approval .ap-done { font-size: 12px; opacity: .8; }
+.cmd-live { max-height: 260px; overflow: auto; white-space: pre-wrap; }
+.cmd-live .stderr { opacity: .8; }
+.t-exit.err { opacity: .9; }
+.t-saved { font-size: 12px; margin: 6px 0; }
+.proj-auto { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; margin-left: 8px; }
+.proj-auto select { font-size: 12px; }
+select.csel-native { position: absolute !important; width: 1px !important; height: 1px !important; opacity: 0 !important; pointer-events: none !important; padding: 0 !important; border: 0 !important; margin: 0 !important; }
+.csel-btn { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; background: var(--ink-2); color: var(--text); border: 1px solid var(--line-strong); border-radius: 10px; padding: 8px 10px; font: 13.5px var(--font); cursor: pointer; text-align: left; }
+.csel-btn .cs-val { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.csel-btn .cs-chev { width: 14px; height: 14px; color: var(--dim); flex: none; }
+.csel-btn:hover { border-color: var(--line-strong); background: var(--ink-3, var(--ink-2)); }
+.csel-btn:focus-visible { outline: 1px solid var(--line-strong); outline-offset: 1px; }
+.csel-btn:disabled { opacity: .5; cursor: default; }
+.csel-btn.pill { border-radius: 999px; padding: 4px 10px; font-size: 12px; background: transparent; border-color: var(--line); }
+.csel-btn.pill .ico { width: 13px; height: 13px; }
+.csel-pop { position: fixed; z-index: 2000; background: var(--ink-1, #141416); border: 1px solid var(--line-strong); border-radius: 12px; padding: 6px; max-height: 320px; overflow: auto; min-width: 220px; }
+.csel-opt { display: flex; align-items: center; gap: 10px; width: 100%; background: transparent; border: 0; border-radius: 8px; padding: 7px 10px; color: var(--text); font: 13.5px var(--font); cursor: pointer; text-align: left; }
+.csel-opt:hover, .csel-opt:focus { background: var(--ink-2); outline: none; }
+.csel-opt .cs-txt { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.csel-opt .cs-desc { color: var(--dim); font-size: 11.5px; margin-top: 1px; }
+.csel-opt .cs-check { width: 15px; height: 15px; flex: none; }
+
+.bubble.step-text{color:var(--dim)}
+.stack > .bubble + .tools{margin-top:8px}
+.stack > .tools + .bubble{margin-top:8px}

@@ -615,6 +615,10 @@ class BotManager:
             wset = WorkspaceSet(wss, self.state.store.path, cfg.data_path())
             for cls in (WsListDir, WsReadFile, WsSearch, WsWrite, WsEdit, WsMkdir):
                 extra[cls.name] = cls(wset, rc.thread_id, cfg.data_path() / "file-backups", self, rc)
+            _rw = [w for w in wss if w.get("mode") == "rw" and w["name"] in wset.items] or [w for w in wss if w["name"] in wset.items]
+            if _rw:
+                from .tools.run_command import RunCommand
+                extra["run_command"] = RunCommand(wset.items[_rw[0]["name"]][0], getattr(rc, "thread_id", "") or "")
             ws_note = "Çalışma alanların (dosya yolları '<alan>/<göreli-yol>' biçiminde):\n" + "\n".join(
                 f"- {w['name']}: {w['path']} ({'okuma-yazma' if w['mode'] == 'rw' else 'salt okunur'})" for w in wss)
         others = [b for b in self.store.list() if b["id"] != bot["id"]]

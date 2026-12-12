@@ -82,6 +82,9 @@ class AgentSettings(BaseModel):
     timeout_seconds: float = 1800.0  # overall agent deadline (large; idle timeouts handle real stalls)
     tool_timeout_seconds: float = 30.0
     max_tool_result_chars: int = 12000
+    download_max_bytes: int = 100 * 1024 * 1024  # download_file size cap; 0 = unlimited
+    command_timeout_seconds: float = 120.0  # run_command timeout
+    auto_run_commands: bool = False  # run_command without per-command approval (dangerous patterns still ask)
     # merge: default system prompt + caller's system message
     # caller_only: if the caller sends a system message use only that
     # off: never add the default system prompt

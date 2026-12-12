@@ -9,7 +9,14 @@ from typing import Any, AsyncIterator, Awaitable, Callable
 from ..config import EndpointConfig
 from ..types import BackendChunk, BackendError, StreamStalled
 
-PROBE_EVERY = 15.0  # seconds of silence between liveness probes
+PROBE_EVERY = 5.0
+
+
+class _Silence:
+    """Marker yielded by iter_idle during silence (only when backend.silence_events)."""
+
+    def __init__(self, seconds: float):
+        self.seconds = seconds  # seconds of silence between liveness probes
 
 
 class Retryable(Exception):
@@ -85,6 +92,7 @@ class ChatBackend(ABC):
             while True:
                 limit = ep.first_token_timeout if first else ep.idle_timeout
                 waited = 0.0
+                silent_total = 0.0
                 nxt = asyncio.ensure_future(it.__anext__())
                 while True:
                     tick = min(PROBE_EVERY, max(0.01, limit - waited)) if probe else limit
@@ -93,11 +101,22 @@ class ChatBackend(ABC):
                         break
                     waited += tick
                     if waited >= limit - 1e-9:
+                        # Open stream, no error: some models buffer a whole tool call and stay silent while
+                        # writing it. If the server still answers the liveness probe, keep waiting (the overall
+                        # agent budget ends the run gracefully); only a dead server is a stall.
+                        if probe and not first and await probe():
+                            waited = 0.0
+                            if getattr(self, "silence_events", False):
+                                yield _Silence(silent_total + limit)
+                            silent_total += limit
+                            continue
                         nxt.cancel()
                         if first:
                             raise StreamStalled(f"Model {limit:.0f} sn içinde ilk cevabı vermedi (model yükleniyor, istem çok uzun veya bellek yetersiz "
                                                 "olabilir). Bekleme süresi için first_token_timeout ayarını artırabilirsiniz.", 504)
                         raise StreamStalled(f"Model {limit:.0f} sn boyunca yanıt göndermedi; üretim yarıda kesildi (idle_timeout).", 504)
+                    if getattr(self, "silence_events", False) and waited >= 2.0:
+                        yield _Silence(silent_total + waited)
                     if probe and not await probe():
                         nxt.cancel()
                         raise BackendError("Model sunucusu yanıt vermeyi bıraktı (çökmüş veya kapanmış olabilir).", 503)

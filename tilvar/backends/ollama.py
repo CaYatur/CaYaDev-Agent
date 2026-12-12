@@ -15,7 +15,7 @@ import httpx
 
 from ..multimodal import AttachmentError, image_urls, parse_data_url
 from ..types import BackendChunk, BackendError
-from .base import ChatBackend, Retryable, content_text
+from .base import _Silence,  ChatBackend, Retryable, content_text
 from .errors import classify
 
 log = logging.getLogger("tilvar.ollama")
@@ -111,7 +111,39 @@ def kv_bytes_per_token_from_show(data: dict) -> int | None:
     return int(n * kv_heads * (k_len + v_len) * 2)
 
 
+def _args_text(a) -> str:
+    if a is None:
+        return ""
+    if isinstance(a, str):
+        return a
+    return json.dumps(a, ensure_ascii=False)
+
+
+def _merge_calls(calls: list[dict], new: list[dict]) -> None:
+    """Collect native tool calls. If a server streams argument pieces, append them to the open call."""
+    for tc in new:
+        fn = tc.get("function") or {}
+        idx = tc.get("index")
+        if calls and isinstance(fn.get("arguments"), str) and not fn.get("name") and idx is not None:
+            prev = calls[-1].get("function") or {}
+            if isinstance(prev.get("arguments"), str):
+                prev["arguments"] += fn["arguments"]
+                continue
+        if calls and isinstance(fn.get("arguments"), str) and fn.get("name") and (calls[-1].get("function") or {}).get("name") == fn.get("name") \
+                and isinstance((calls[-1].get("function") or {}).get("arguments"), str) and tc.get("_partial"):
+            calls[-1]["function"]["arguments"] += fn["arguments"]
+            continue
+        calls.append(json.loads(json.dumps(tc)))
+
+
+def _call_view(tc: dict) -> dict:
+    fn = tc.get("function") or {}
+    return {"name": fn.get("name") or "", "arguments": _args_text(fn.get("arguments"))}
+
+
 class OllamaBackend(ChatBackend):
+    silence_events = True
+
     def _client(self, read: float | None = None) -> httpx.AsyncClient:
         ep = self.endpoint
         # 'read' is None while streaming: silence is judged by iter_idle (first-token / idle budgets), not by httpx.
@@ -221,6 +253,9 @@ class OllamaBackend(ChatBackend):
                         raise err
                     calls: list[dict] = []
                     async for line in self.iter_idle(r.aiter_lines(), self._alive):
+                        if isinstance(line, _Silence):
+                            yield BackendChunk(silence=line.seconds)
+                            continue
                         if not line.strip():
                             continue
                         try:
@@ -233,8 +268,10 @@ class OllamaBackend(ChatBackend):
                                 raise Retryable(err)
                             raise err
                         msg = data.get("message") or {}
+                        partial = None
                         if msg.get("tool_calls"):
-                            calls.extend(msg["tool_calls"])
+                            _merge_calls(calls, msg["tool_calls"])
+                            partial = [_call_view(c) for c in calls]
                         text = msg.get("content") or ""
                         think = msg.get("thinking") or ""
                         if data.get("done"):
@@ -246,8 +283,10 @@ class OllamaBackend(ChatBackend):
                             reason = "length" if data.get("done_reason") == "length" else "stop"
                             yield BackendChunk(text=text, thinking=think, tool_calls=calls, done=True, finish_reason=reason, usage=usage)
                             return
-                        if text or think:
-                            yield BackendChunk(text=text, thinking=think)
+                        if text or think or partial:
+                            yield BackendChunk(text=text, thinking=think, tool_progress=partial)
+                        else:
+                            yield BackendChunk(activity=True)
                     yield BackendChunk(tool_calls=calls, done=True, finish_reason="stop")
         except httpx.ConnectError as e:
             raise Retryable(BackendError(f"Ollama'ya bağlanılamadı ({ep.base_url}). Ollama çalışıyor mu? ('ollama serve')", 503)) from e

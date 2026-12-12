@@ -26,5 +26,14 @@ async def test_timeout_after_tools_answers_from_gathered_results(tmp_path):
     assert evs[-1]["content"].strip()
 
 
-def test_tool_result_limit_smaller_than_context():
-    pass
+def test_tool_result_limit_smaller_than_context(tmp_path):
+    agent, _ = make_agent(tmp_path, [{"content": "ok"}])
+    lim = agent._result_limit(8192)
+    assert lim / 3.0 <= 8192 * 0.2  # one result at most ~20% of an 8K context
+    assert lim <= agent.config.agent.max_tool_result_chars
+
+
+def test_compaction_notices_merged_in_ui():
+    js = open("tilvar/static/app.js", encoding="utf-8").read()
+    assert "function addCompaction" in js and "kez sıkıştırıldı" in js
+    assert 'addNote(el, "Bağlam sıkıştırıldı' not in js

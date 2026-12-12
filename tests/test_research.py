@@ -29,7 +29,7 @@ def test_history_has_no_sender_header():
 def test_off_topic_results_trigger_reformulation_and_site_probe(config, monkeypatch):
     calls = []
 
-    async def chain(q, limit, opts, tr):
+    async def chain(q, limit, opts, tr, partial=None):
         calls.append(q)
         if q.lower() in ("cayadev", '"cayadev"'):
             return "bing", [{"title": "CaYaDev - Ana sayfa", "url": "https://cayadev.com/", "snippet": "CaYaDev"}], []
@@ -48,7 +48,7 @@ def test_off_topic_results_trigger_reformulation_and_site_probe(config, monkeypa
 def test_on_topic_results_no_retry(config, monkeypatch):
     calls = []
 
-    async def chain(q, limit, opts, tr):
+    async def chain(q, limit, opts, tr, partial=None):
         calls.append(q)
         return "ddgs", [{"title": "Rust ownership", "url": "https://doc.rust-lang.org", "snippet": "x"}], []
     monkeypatch.setattr(ws, "_run_chain", chain)

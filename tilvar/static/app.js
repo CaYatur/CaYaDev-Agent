@@ -69,7 +69,12 @@ function mdImages(root) {
   if (!imgs.length) return;
   imgs.forEach(function (im) {
     var src = im.getAttribute("src") || "", alt = im.getAttribute("alt") || "";
-    if (!/^https?:\/\//i.test(src)) { im.remove(); return; }
+    if (!/^https?:\/\//i.test(src)) {
+      // never hide an image the model wrote: show the fallback box with the original link
+      var fb0 = document.createElement("a"); fb0.className = "md-broken"; fb0.href = src || "#"; fb0.target = "_blank"; fb0.rel = "noopener noreferrer";
+      fb0.innerHTML = ico("image") + "<span>Görsel yüklenemedi</span><small>" + esc(src) + "</small>";
+      im.replaceWith(fb0); return;
+    }
     var a = im.parentNode && im.parentNode.tagName === "A" ? im.parentNode : null, page = a ? a.getAttribute("href") : src;
     var fig = document.createElement("figure"); fig.className = "md-fig";
     var n = document.createElement("img");
@@ -263,6 +268,24 @@ function keepAnchor(node, fn) {
   scrollState.follow = follow && nearBottom();
   updateJump();
 }
+// ---------- interleaved timeline: [step text] [tool cards] [step text] ... [final text] ----------
+function curTools(el) { var all = el.querySelectorAll(".stack > .tools"); return all[all.length - 1]; }
+function answerText(el) {
+  var parts = [];
+  el.querySelectorAll(".stack .bubble").forEach(function (b) { var t = b._raw != null ? b._raw : b.innerText; if (t && t.trim()) parts.push(t.trim()); });
+  return parts.join("\n\n");
+}
+function sealStep(el, bubble, acc) {
+  // keep the text written before a tool call in place, then open a new tool group + text bubble after it
+  var stack = el.querySelector(".stack"), extra = stack.querySelector(".extra");
+  bubble.classList.remove("cursor");
+  if ((acc || "").trim()) { bubble._raw = acc; bubble.classList.add("step-text"); }
+  else if (!bubble.textContent.trim()) bubble.remove();
+  var tg = document.createElement("div"); tg.className = "tools";
+  var nb = document.createElement("div"); nb.className = "bubble";
+  stack.insertBefore(tg, extra); stack.insertBefore(nb, extra);
+  return nb;
+}
 function addMsg(role) {
   var empty = $("#messages .empty"); if (empty) empty.remove();
   var el = document.createElement("div"); el.className = "msg " + role;
@@ -285,17 +308,91 @@ function setWorking(el, text) {
   if (!w) { ex.insertAdjacentHTML("afterbegin", '<div class="working"><span class="spin"></span><span class="wtxt"></span></div>'); w = ex.querySelector(".working"); }
   w.querySelector(".wtxt").textContent = text;
 }
+function fmtBytes(n) { n = n || 0; if (n < 1024) return n + " B"; var kb = n / 1024; if (kb < 1024) return kb.toFixed(1).replace(".", ",") + " KB"; return (kb / 1024).toFixed(1).replace(".", ",") + " MB"; }
+function toolPrep(el, ev) {
+  var box = curTools(el); if (!box) return;
+  var d = box.querySelector('.tool.prep[data-idx="' + ev.index + '"]');
+  if (!d) {
+    d = document.createElement("details"); d.className = "tool prep"; d.dataset.idx = ev.index;
+    d.innerHTML = '<summary><span class="t-ico">' + ico(toolIco(ev.name)) + '</span><span class="t-name">' + esc(ev.name || "araç") + '</span><span class="badge">Hazırlanıyor</span>' +
+      '<span class="t-state"><span class="spin"></span><span class="t-prog"></span></span>' + ico("chev", "ico chev") + "</summary>" +
+      '<div class="tool-body"><h4>Yazılıyor</h4><pre class="t-preview"></pre></div>';
+    box.appendChild(d);
+  }
+  if (ev.name) d.querySelector(".t-name").textContent = ev.name;
+  var size = fmtBytes(ev.bytes) + (ev.lines > 1 ? " · " + ev.lines + " satır" : "") + " yazılıyor";
+  d.querySelector(".t-prog").textContent = size;
+  if (ev.preview) { var pre = d.querySelector(".t-preview"); pre.textContent = ev.preview; d.open = true; }
+  setWorking(el, (ev.name || "araç") + " · " + fmtBytes(ev.bytes) + " yazılıyor");
+}
+function clearPrep(el) { if (el) el.querySelectorAll(".tool.prep").forEach(function (d) { d.remove(); }); }
+function modelWorking(el, secs) { setWorking(el, "Model çalışıyor… " + (secs || 0) + " sn"); }
 function toolBox(el, ev) {
   var d = document.createElement("details"); d.className = "tool"; d.dataset.id = ev.id;
   var client = ev.executor === "client";
   d.innerHTML = '<summary><span class="t-ico">' + ico(toolIco(ev.name)) + '</span><span class="t-name">' + esc(ev.name) + '</span><span class="badge">' + (client ? "istemci aracı" : "sunucu aracı") + "</span>" +
     '<span class="t-state">' + (client ? ico("info") + "İstemciye döndü" : '<span class="spin"></span>Çalışıyor') + "</span>" + ico("chev", "ico chev") + "</summary>" +
     '<div class="tool-body"><h4>Girdi</h4><pre>' + esc(prettyJson(ev.arguments)) + '</pre><h4>Sonuç</h4><pre class="result">' + (client ? "Bu araç istemci tarafından çalıştırılacak." : "Bekleniyor") + "</pre></div>";
-  el.querySelector(".tools").appendChild(d); return d;
+  curTools(el).appendChild(d); return d;
+}
+
+var approvalsWaiting = {};
+function cmdCard(el, id) { return el.querySelector('.tool[data-id="' + CSS.escape(id) + '"]'); }
+function showApproval(el, ev) {
+  var d = cmdCard(el, ev.id); if (!d) return;
+  d.open = true;
+  var old = d.querySelector(".approval"); if (old) old.remove();
+  var box = document.createElement("div"); box.className = "approval"; box.dataset.aid = ev.approval_id;
+  box.innerHTML = '<div class="ap-title">Komut çalıştırma onayı</div><pre class="ap-cmd">' + esc(ev.command) + '</pre>' +
+    (ev.reason ? '<div class="ap-reason">Dikkat: ' + esc(ev.reason) + '</div>' : '') +
+    '<div class="ap-btns"><button type="button" class="btn primary ap-ok">Çalıştır</button><button type="button" class="btn ap-no">Reddet</button></div>';
+  d.querySelector(".tool-body").insertAdjacentElement("afterbegin", box);
+  var st = d.querySelector(".t-state"); st.className = "t-state wait"; st.textContent = "Onay bekliyor";
+  box.querySelectorAll("button").forEach(function (b) { b.onclick = async function () {
+    box.querySelectorAll("button").forEach(function (x) { x.disabled = true; });
+    try { await api("/approvals/" + ev.approval_id, { method: "POST", body: JSON.stringify({ approve: b.classList.contains("ap-ok") }) }); }
+    catch (x) { box.querySelectorAll("button").forEach(function (y) { y.disabled = false; }); }
+  }; });
+  setWorking(el, "Komut onayı bekleniyor");
+}
+function approvalDone(el, ev) {
+  var d = cmdCard(el, ev.id); if (!d) return;
+  var box = d.querySelector(".approval"); if (box) { box.classList.add("done"); box.querySelectorAll("button").forEach(function (x) { x.disabled = true; });
+    box.insertAdjacentHTML("beforeend", '<div class="ap-done">' + (ev.approved ? "Onaylandı" : ev.cancelled ? "İptal edildi" : "Reddedildi") + "</div>"); }
+  var st = d.querySelector(".t-state"); if (ev.approved) { st.className = "t-state"; st.innerHTML = '<span class="spin"></span>Çalışıyor'; }
+}
+function cmdOutput(el, ev) {
+  var d = cmdCard(el, ev.id); if (!d) return;
+  var pre = d.querySelector(".cmd-live");
+  if (!pre) { pre = document.createElement("pre"); pre.className = "cmd-live"; d.querySelector(".result").insertAdjacentElement("beforebegin", pre); d.open = true; }
+  var span = document.createElement("span"); if (ev.stream === "stderr") span.className = "stderr"; span.textContent = ev.text; pre.appendChild(span);
+  if (pre.textContent.length > 60000) pre.textContent = pre.textContent.slice(-40000);
+  pre.scrollTop = pre.scrollHeight;
+}
+function cmdEnd(el, ev) {
+  var d = cmdCard(el, ev.id); if (!d) return;
+  var b = document.createElement("span"); b.className = "badge t-exit" + (ev.exit_code === 0 && !ev.timed_out ? "" : " err");
+  b.textContent = ev.timed_out ? "Zaman aşımı" : "Çıkış kodu: " + ev.exit_code;
+  d.querySelector(".t-state").insertAdjacentElement("beforebegin", b);
+}
+function handleCmdEvent(el, ev) {
+  if (ev.type === "approval_request") { showApproval(el, ev); return true; }
+  if (ev.type === "approval_done") { approvalDone(el, ev); return true; }
+  if (ev.type === "command_output") { cmdOutput(el, ev); return true; }
+  if (ev.type === "command_end") { cmdEnd(el, ev); return true; }
+  return false;
 }
 function toolResult(el, ev) {
   var d = el.querySelector('.tool[data-id="' + CSS.escape(ev.id) + '"]'); if (!d) return;
   d.querySelector(".result").textContent = ev.content;
+  if (ev.thumb && /^data:image\/(jpeg|png|webp);base64,/.test(ev.thumb) && !d.querySelector(".t-thumb")) {
+    var im = document.createElement("img"); im.className = "t-thumb"; im.alt = "Açılan resim"; im.src = ev.thumb;
+    d.querySelector(".result").insertAdjacentElement("beforebegin", im);
+  }
+  if (ev.saved_path && !d.querySelector(".t-saved")) {
+    var sp = document.createElement("div"); sp.className = "t-saved"; sp.textContent = "Kaydedildi: " + ev.saved_path;
+    d.querySelector(".result").insertAdjacentElement("beforebegin", sp);
+  }
   var st = d.querySelector(".t-state"); st.className = "t-state " + (ev.is_error ? "err" : "ok");
   st.innerHTML = ev.is_error ? ico("x") + "Hata" : ico("check") + "Tamam";
   var pm = /^Arama sağlayıcısı:\s*([^\n(]+)/.exec(ev.content || "");
@@ -319,7 +416,7 @@ function thinkBox(el, step) {
       scrollState.lastTop = m.scrollTop; scrollState.follow = !!d._anchorFollow && nearBottom();
       d._anchorTop = null; updateJump();
     });
-    el.querySelector(".tools").appendChild(d);
+    var tb0 = curTools(el), nb0 = tb0.nextElementSibling; if (nb0 && nb0.classList.contains("bubble")) tb0.parentNode.insertBefore(d, nb0); else tb0.appendChild(d);
   }
   return d;
 }
@@ -387,8 +484,8 @@ function renderSources(el, sources) {
   var old = el.querySelector(".sources"); if (old) old.remove();
   var all = dedupeSources(sources), bubble = el.querySelector(".bubble");
   var linked = {};
-  if (bubble) bubble.querySelectorAll("a[href]").forEach(function (a) { linked[srcNorm(a.getAttribute("href"))] = 1; });
-  var text = bubble ? bubble.textContent.toLowerCase() : "";
+  el.querySelectorAll(".stack .bubble a[href]").forEach(function (a) { linked[srcNorm(a.getAttribute("href"))] = 1; });
+  var text = Array.prototype.map.call(el.querySelectorAll(".stack .bubble"), function (b) { return b.textContent; }).join(" ").toLowerCase();
   var cited = [], rest = [];
   all.forEach(function (s) { (linked[srcNorm(s.url)] || (text && text.indexOf(domain(s.url).toLowerCase()) >= 0) ? cited : rest).push(s); });
   var key = el.dataset.mid || (el.dataset.srckey = el.dataset.srckey || "k" + Math.random().toString(36).slice(2));
@@ -408,6 +505,14 @@ document.addEventListener("click", function (e) {
   srcOpen[box.dataset.key] = open;
 });
 function errLine(m) { return '<div class="err-line">' + ico("alert") + "<span>" + esc(m) + "</span></div>"; }
+function addCompaction(el, detail) {
+  var extra = el.querySelector(".extra"); if (!extra) return;
+  var box = extra.querySelector(".compaction-sum");
+  if (!box) { extra.insertAdjacentHTML("beforeend", '<details class="compaction-sum"><summary></summary><ul class="compaction-list"></ul></details>'); box = extra.querySelector(".compaction-sum"); box._n = 0; }
+  box._n = (box._n || 0) + 1;
+  box.querySelector("summary").textContent = box._n === 1 ? "Bağlam 1 kez sıkıştırıldı" : "Bağlam " + box._n + " kez sıkıştırıldı";
+  box.querySelector(".compaction-list").insertAdjacentHTML("beforeend", "<li>" + esc(box._n + ". adım: " + detail) + "</li>");
+}
 function addNote(el, text, cls) { el.querySelector(".extra").insertAdjacentHTML("beforeend", '<div class="notice ' + (cls || "") + '">' + ico("info") + "<span>" + esc(text) + "</span></div>"); }
 function chipHtml(a) {
   if (a.kind === "image") return '<span class="chip img" title="' + esc(a.name) + '"><img src="' + esc(a.data_url || a.url || a.preview || "") + '" alt="' + esc(a.name) + '"><span class="chip-name">' + esc(a.name) + "</span></span>";
@@ -445,7 +550,7 @@ function renderConvList() {
     var li = document.createElement("li"); li.className = "conv" + (c.id === state.conv ? " active" : ""); li.tabIndex = 0;
     var rs = runs.active[c.id], unread = c.id !== state.conv && unreadSet().indexOf(c.id) >= 0;
     li.innerHTML = '<span class="conv-av" style="background:hsl(' + hue(c.id) + ',38%,34%)">' + esc((c.title || "?").trim().charAt(0).toUpperCase()) + '</span><div class="conv-txt"><div class="conv-title">' + esc(c.title) +
-      '</div><div class="conv-prev" title="' + esc((c.preview || "").replace(/\s+/g, " ")) + '">' + esc(cleanName(c.model || "")) + '</div></div>' + (rs === "queued" ? '<span class="conv-q" title="Sırada">Sırada</span>' : rs ? '<span class="conv-run" title="Yanıt hazırlanıyor"><span class="spin"></span></span>' : unread ? '<span class="conv-unread" title="Yeni yanıt" aria-label="Okunmamış yanıt"></span>' : "") + '<button class="conv-del" title="Sohbeti sil" aria-label="Sohbeti sil">' + ico("trash") + "</button>";
+      '</div><div class="conv-prev" title="' + esc((c.preview || "").replace(/\s+/g, " ")) + '">' + esc(cleanName(c.model || "")) + '</div></div>' + (approvalsWaiting[c.id] ? '<span class="conv-q conv-approve" title="Onay bekliyor">Onay bekliyor</span>' : rs === "queued" ? '<span class="conv-q" title="Sırada">Sırada</span>' : rs ? '<span class="conv-run" title="Yanıt hazırlanıyor"><span class="spin"></span></span>' : unread ? '<span class="conv-unread" title="Yeni yanıt" aria-label="Okunmamış yanıt"></span>' : "") + '<button class="conv-del" title="Sohbeti sil" aria-label="Sohbeti sil">' + ico("trash") + "</button>";
     li.onclick = function () { openConversation(c.id); closeSide(); };
     li.onkeydown = function (e) { if (e.key === "Enter") openConversation(c.id); };
     li.querySelector(".conv-del").onclick = async function (e) {
@@ -488,6 +593,9 @@ async function pollRuns() {
     var changed = false;
     Object.keys(runs.active).forEach(function (cid) { if (!now[cid]) { changed = true; if (cid !== state.conv || document.hidden) unreadAdd(cid); } });
     Object.keys(now).forEach(function (cid) { if (runs.active[cid] !== now[cid]) changed = true; });
+    var aw = {}; (d.approvals || []).forEach(function (cid) { aw[cid] = true; if (!approvalsWaiting[cid] && cid !== state.conv) unreadAdd(cid); });
+    if (Object.keys(aw).join() !== Object.keys(approvalsWaiting).join()) changed = true;
+    approvalsWaiting = aw;
     runs.active = now;
     if (changed) { if (Object.keys(now).length === 0) loadConversations(); else renderConvList(); }
   } catch (x) {}
@@ -512,7 +620,10 @@ async function attachRun(r) {
         if (ev.type === "queued") setWorking(el, "Sırada — önceki yanıt bitince başlayacak");
         else if (ev.type === "delta") { setWorking(el, null); acc += ev.text; scheduleMd(bubble, function () { return acc; }); }
         else if (ev.type === "reset") { acc = ""; bubble.innerHTML = ""; }
-        else if (ev.type === "tool_call") { acc = ""; bubble.innerHTML = ""; toolBox(el, ev); setWorking(el, ev.name + " aracı çalışıyor"); }
+        else if (ev.type === "tool_progress") { toolPrep(el, ev); }
+        else if (ev.type === "working") { modelWorking(el, ev.seconds); }
+        else if (ev.type === "tool_call") { clearPrep(el); bubble = sealStep(el, bubble, acc); acc = ""; toolBox(el, ev); setWorking(el, ev.name + " aracı çalışıyor"); }
+        else if (handleCmdEvent(el, ev)) {}
         else if (ev.type === "tool_result") { toolResult(el, ev); setWorking(el, "Cevap hazırlanıyor"); }
       }
     }
@@ -573,7 +684,7 @@ document.addEventListener("click", async function (e) {
   var btn = e.target.closest(".ma-btn"); if (!btn) return;
   var el = btn.closest(".msg"), act = btn.dataset.act;
   if (act === "copy") {
-    var txt = el._raw != null ? el._raw : (el.querySelector(".bubble") || el).innerText;
+    var txt = el.classList.contains("assistant") && el.querySelectorAll(".stack .bubble").length > 1 ? answerText(el) : (el._raw != null ? el._raw : (el.querySelector(".bubble") || el).innerText);
     var ok = function () { btn.classList.add("done"); btn.querySelector("span").textContent = "Kopyalandı"; setTimeout(function () { btn.classList.remove("done"); btn.querySelector("span").textContent = "Kopyala"; }, 1400); };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok, function () { toast("Kopyalanamadı."); }); else toast("Pano kullanılamıyor.");
   } else if (act === "edit") openEditor(el);
@@ -607,13 +718,28 @@ async function openConversation(id, opts) {
     } else if (m.role !== "tool") {
       if (!cur) { cur = addMsg("assistant"); cur._mid = m.id; }
       cur.dataset.mid = m.id;
+      if (m.meta && m.meta.thinking) addThinkDone(cur, m.meta.thinking, m.meta.think_s);
+      if (m.content) {
+        var hb = cur.querySelector(".stack > .bubble:last-of-type") || cur.querySelector(".bubble");
+        var bs = cur.querySelectorAll(".stack > .bubble"); hb = bs[bs.length - 1];
+        if (hb._used) { var nbh = document.createElement("div"); nbh.className = "bubble"; hb.parentNode.insertBefore(nbh, cur.querySelector(".extra")); hb = nbh; }
+        hb._used = true; hb._raw = m.content;
+        setMd(hb, m.content); collapseCodeBlocks(hb);
+        if ((m.tool_calls || []).length) hb.classList.add("step-text");
+        cur._last = cur._last ? cur._last + "\n\n" + m.content : m.content;
+      }
+      if ((m.tool_calls || []).length) {
+        var stk = cur.querySelector(".stack"), lt = curTools(cur);
+        if (lt && (lt.children.length || lt.nextElementSibling !== stk.querySelector(".extra"))) {
+          var tg2 = document.createElement("div"); tg2.className = "tools"; stk.insertBefore(tg2, stk.querySelector(".extra"));
+          var nb2 = document.createElement("div"); nb2.className = "bubble"; stk.insertBefore(nb2, stk.querySelector(".extra"));
+        }
+      }
       (m.tool_calls || []).forEach(function (tc) {
         toolBox(cur, { id: tc.id, name: tc.function.name, arguments: tc.function.arguments, executor: "server" });
         var r = results[tc.id]; if (!r) { var d0 = cur.querySelector('.tool[data-id="' + CSS.escape(tc.id) + '"] .t-state'); if (d0) { d0.className = "t-state"; d0.innerHTML = ico("info") + "Sonuç yok"; } }
-        if (r) { toolResult(cur, { id: tc.id, content: r.content, is_error: (r.content || "").indexOf("Hata:") === 0 }); if (r.meta && r.meta.file_change) renderFileChange(cur.querySelector('.tool[data-id="' + CSS.escape(tc.id) + '"]'), r.meta.file_change); }
+        if (r) { toolResult(cur, { id: tc.id, thumb: r.meta && r.meta.thumb, saved_path: r.meta && r.meta.saved_path, content: r.content, is_error: (r.content || "").indexOf("Hata:") === 0 }); if (r.meta && r.meta.file_change) renderFileChange(cur.querySelector('.tool[data-id="' + CSS.escape(tc.id) + '"]'), r.meta.file_change); }
       });
-      if (m.meta && m.meta.thinking) addThinkDone(cur, m.meta.thinking, m.meta.think_s);
-      if (m.content) { var hb = cur.querySelector(".bubble"); setMd(hb, m.content); collapseCodeBlocks(hb); cur._last = m.content; }
       if (m.meta && m.meta.stopped) addNote(cur, "Durduruldu", "muted");
       if (m.meta && (m.meta.metrics || m.meta.tok_s)) renderFoot(cur, m.meta.metrics || { gen_tok_s: m.meta.tok_s });
       if (m.sources) renderSources(cur, m.sources);
@@ -864,10 +990,13 @@ async function send(text, rewind) {
         else if (ev.type === "thinking") { first(); var tb = thinkBox(el, ev.step), body = tb.querySelector(".think-body"); body.textContent += ev.text; body.scrollTop = body.scrollHeight; scrollDown(); }
         else if (ev.type === "delta") { first(); finishThinks(el); bubble.classList.add("cursor"); acc += ev.text; scheduleMd(bubble, function () { return acc; }); scrollDown(); }
         else if (ev.type === "reset") { acc = ""; bubble.innerHTML = ""; }
-        else if (ev.type === "tool_call") { first(); finishThinks(el); acc = ""; bubble.innerHTML = ""; toolBox(el, ev); setWorking(el, ev.name + " aracı çalışıyor"); scrollDown(); }
+        else if (ev.type === "tool_progress") { first(); toolPrep(el, ev); scrollDown(); }
+        else if (ev.type === "working") { first(); modelWorking(el, ev.seconds); }
+        else if (ev.type === "tool_call") { clearPrep(el); first(); finishThinks(el); bubble = sealStep(el, bubble, acc); acc = ""; toolBox(el, ev); setWorking(el, ev.name + " aracı çalışıyor"); scrollDown(); }
+        else if (handleCmdEvent(el, ev)) {}
         else if (ev.type === "tool_result") { toolResult(el, ev); if (ev.file_change) renderFileChange(el.querySelector('.tool[data-id="' + CSS.escape(ev.id) + '"]'), ev.file_change); setWorking(el, "Cevap hazırlanıyor"); }
         else if (ev.type === "summary") { addSummaryMarker(ev.text, userEl); }
-        else if (ev.type === "compaction") { var bits = []; if (ev.folded) bits.push(ev.folded + " eski araç adımı tek satıra indirildi"); if (ev.shortened) bits.push(ev.shortened + " uzun mesaj kısaltıldı"); if (ev.dropped) bits.push(ev.dropped + " eski mesaj çıkarıldı"); if (bits.length) addNote(el, "Bağlam sıkıştırıldı: " + bits.join(", ") + ".", "muted"); }
+        else if (ev.type === "compaction") { var bits = []; if (ev.folded) bits.push(ev.folded + " eski araç adımı tek satıra indirildi"); if (ev.shortened) bits.push(ev.shortened + " uzun mesaj kısaltıldı"); if (ev.dropped) bits.push(ev.dropped + " eski mesaj çıkarıldı"); if (bits.length) addCompaction(el, bits.join(", ")); }
         else if (ev.type === "notice") { if (/Yeniden deneniyor|özetleniyor|devam ettiriliyor/.test(ev.text)) { gotFirst = true; setWorking(el, ev.text); } else addNote(el, ev.text); }
         else if (ev.type === "stopped") { first(); if (acc) setMd(bubble, acc); collapseCodeBlocks(bubble); addNote(el, "Durduruldu", "muted"); }
         else if (ev.type === "final") {
@@ -892,7 +1021,7 @@ async function send(text, rewind) {
   loadConversations(); scrollDown();
   if (bm.mode === "bots" && bm.sel) selectBot(bm.sel, true);
   else if (state.detached) { state.detached = false; }
-  else if (state.conv && state.conv === convAtStart2(payload)) openConversation(state.conv).catch(function () {});
+  else if (state.conv && state.conv === convAtStart2(payload)) { var _cid = state.conv, _st = _stopped; (_st ? new Promise(function (r) { setTimeout(r, 700); }) : Promise.resolve()).then(function () { if (state.conv === _cid && !state.busy) openConversation(_cid).catch(function () {}); }); }
   pollRuns();
 }
 
@@ -968,6 +1097,7 @@ function selectModel(id, user) {
 }
 function effCtx() { var m = curModel(); if (!m) return 0; var v = state.numCtx || m.num_ctx_default || 0; return m.context_length ? Math.min(v, m.context_length) : v; }
 function restoreSettings(c) {
+  state.convAuto = c.auto_commands === null || c.auto_commands === undefined ? null : !!c.auto_commands;
   var list = (state.models && state.models.models) || [], want = c.model, ok = list.some(function (m) { return m.id === want; });
   if (!ok) {
     var def = (state.models && state.models.default) || ""; state.model = def;
@@ -1365,6 +1495,7 @@ function renderAgentTab() {
   t.innerHTML = '<h3>Uygulama adı</h3><p class="lead">Arayüzde, sayfa başlığında ve sistem promptunda görünür (config.yaml: app.name).</p><div class="row">' +
     field("Ad", "app_name", ap.name, "", "grow") + field("Alt başlık", "app_tagline", ap.tagline, "", "grow") + '<button class="btn primary" id="saveApp">Kaydet</button></div>' +
     '<h3>Ajan döngüsü</h3><div class="row">' + numField("En fazla adım", "max_steps", a.max_steps, 1) + numField("Genel zaman sınırı (sn)", "timeout_seconds", a.timeout_seconds) + numField("Araç zaman aşımı (sn)", "tool_timeout_seconds", a.tool_timeout_seconds) + numField("Araç sonucu üst sınırı (karakter)", "max_tool_result_chars", a.max_tool_result_chars, 1) + "</div>" +
+    '<div class="row">' + selectField("Komutları onaysız çalıştır", "auto_run_commands", YESNO, String(!!a.auto_run_commands)) + numField("Komut zaman aşımı (sn)", "command_timeout_seconds", a.command_timeout_seconds || 120) + numField("İndirme boyut sınırı (MB, 0 = sınırsız)", "download_max_mb", Math.round((a.download_max_bytes == null ? 104857600 : a.download_max_bytes) / 1048576), 0) + "</div>" +
     '<h3>Ollama sağlamlığı</h3><p class="lead">Uzun üretimler kesilmesin, bağlam dolunca konuşma otomatik özetlensin, küçük modeller araçlarda şaşırmasın. Bağlantı zaman aşımları uç nokta ayarlarındadır (Modeller sekmesi).</p><div class="row">' +
     numField("Cevap üst sınırı (token, 0 = sınırsız)", "max_output_tokens", a.max_output_tokens, 1) + numField("Otomatik devam (en fazla)", "max_continuations", a.max_continuations, 1) + numField("Sıkıştırma eşiği (0-1)", "context_threshold", a.context_threshold, 0.05) + numField("Birebir korunan son adım", "keep_recent_steps", a.keep_recent_steps, 1) + "</div>" +
     '<div class="row">' + selectField("Eski konuşmayı modelle özetle", "summarize", YESNO, String(!!a.summarize)) + selectField("Selamlaşmada araç sunma", "chitchat_no_tools", YESNO, String(!!a.chitchat_no_tools)) + numField("Sunulacak en fazla araç", "max_offered_tools", a.max_offered_tools, 1) + numField("Tekrar sınırı (aynı çağrı)", "loop_limit", a.loop_limit, 1) + numField("SSE canlı tutma (sn)", "keepalive_seconds", a.keepalive_seconds) + "</div>" +
@@ -1523,6 +1654,12 @@ function renderProjectPill() {
   } else if (!hasMsgs) {
     wrap.innerHTML = '<button type="button" class="proj-pill empty" id="projBtn" title="Proje klasörü seç (isteğe bağlı)">' + ico("folder") + '<span>Klasör</span></button>';
   } else wrap.innerHTML = "";
+  if (proj.path && state.conv) {
+    var ac = state.convAuto;
+    wrap.insertAdjacentHTML("beforeend", '<label class="proj-auto" title="Bu sohbet için komut onayı"><span>Komutlar</span><select id="autoCmdSel"><option value="">Genel ayar</option><option value="0">Onay iste</option><option value="1">Onaysız çalıştır</option></select></label>');
+    var sel = $("#autoCmdSel"); sel.value = ac === null || ac === undefined ? "" : String(ac ? 1 : 0);
+    sel.onchange = function () { state.convAuto = sel.value === "" ? null : sel.value === "1"; patchConv({ auto_commands: state.convAuto }); };
+  }
   var b = $("#projBtn"); if (b) b.addEventListener("click", openProjectModal);
   var c = $("#projClear"); if (c) c.addEventListener("click", function () { setProject(null); });
 }
@@ -1540,9 +1677,19 @@ async function setProject(path) {
       var c = await api("/conversations", { method: "POST", body: JSON.stringify({ model: modelId() }) });
       state.conv = c.id; loadConversations();
     }
-    var v = await api("/conversations/" + state.conv + "/project", { method: "PUT", body: JSON.stringify({ path: path }) });
+    var v = await apiTimeout("/conversations/" + state.conv + "/project", { method: "PUT", body: JSON.stringify({ path: path }) }, 15000);
     proj.path = v.project_dir; proj.locked = v.locked; renderProjectPill();
-  } catch (e) { toast(e.message); }
+    return true;
+  } catch (e) {
+    var msg = e && e.name === "AbortError" ? "Klasör seçimi zaman aşımına uğradı (15 sn). Sunucu yanıt vermedi." : (e && e.message) || "Klasör seçilemedi.";
+    var pe = document.querySelector("#projModal:not(.hidden) #projErr");
+    if (pe) { pe.classList.remove("info"); pe.textContent = msg; } else toast(msg);
+    return false;
+  }
+}
+function apiTimeout(path, opts, ms) {
+  var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, ms);
+  return api(path, Object.assign({}, opts, { signal: ctl.signal })).finally(function () { clearTimeout(t); });
 }
 function closeProjectModal() { var m = $("#projModal"); if (m) m.classList.add("hidden"); }
 async function openProjectModal() {
@@ -1576,8 +1723,11 @@ async function openProjectModal() {
       var p = m.querySelector("#projInput").value.trim() || proj.browse;
       if (!p) { m.querySelector("#projErr").textContent = "Bir klasör seçin."; return; }
       if (proj.onPick) { var cb = proj.onPick; proj.onPick = null; closeProjectModal(); await cb(p); return; }
-      await setProject(p);
-      if (proj.path) closeProjectModal();
+        var okb = m.querySelector("#projOk"); okb.disabled = true;
+      var ok = await setProject(p);
+      okb.disabled = false;
+      if (ok && proj.path) closeProjectModal();
+      else { var pe = m.querySelector("#projErr"); pe.classList.remove("info"); if (!pe.textContent) pe.textContent = "Klasör seçilemedi. Tekrar deneyin veya Vazgeç ile kapatın."; }
     };
     document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !m.classList.contains("hidden")) closeProjectModal(); });
   }
@@ -1939,3 +2089,78 @@ function initBots() {
   setInfo(saved === null ? window.innerWidth >= 1280 : saved === "1");
   await loadModels(); loadConversations(); renderProjectPill(); initBots();
 })();
+
+// ---------- custom select popover (replaces native <select> UI everywhere) ----------
+var CSEL_DESC = {
+  autoCmdSel: { "": "Ayarlardaki varsayılanı kullan", "0": "Her komuttan önce sor", "1": "Tehlikeli komutlar yine sorulur" }
+};
+var cselPop = null, cselOwner = null;
+function cselClose() { if (cselPop) { cselPop.remove(); cselPop = null; } if (cselOwner) { cselOwner.setAttribute("aria-expanded", "false"); cselOwner = null; } }
+function cselLabel(sel) { var o = sel.options[sel.selectedIndex]; return o ? o.textContent : ""; }
+function cselSync(sel) { var b = sel._csBtn; if (b) { var t = b.querySelector(".cs-val"); var lab = cselLabel(sel); if (t && t.textContent !== lab) t.textContent = lab; if (b.disabled !== sel.disabled) b.disabled = sel.disabled; } }
+function cselOpen(sel) {
+  var btn = sel._csBtn; if (!btn) return;
+  if (cselOwner === btn) { cselClose(); return; }
+  cselClose();
+  var pop = document.createElement("div"); pop.className = "csel-pop"; pop.setAttribute("role", "listbox");
+  var desc = CSEL_DESC[sel.id] || {};
+  Array.prototype.forEach.call(sel.options, function (o, i) {
+    var it = document.createElement("button"); it.type = "button"; it.className = "csel-opt" + (i === sel.selectedIndex ? " sel" : "");
+    it.setAttribute("role", "option"); it.setAttribute("aria-selected", i === sel.selectedIndex ? "true" : "false"); it.dataset.i = i; it.tabIndex = -1;
+    var d = o.dataset.desc || desc[o.value] || "";
+    it.innerHTML = '<span class="cs-txt"><span class="cs-name">' + esc(o.textContent) + "</span>" + (d ? '<small class="cs-desc">' + esc(d) + "</small>" : "") + "</span>" + (i === sel.selectedIndex ? ico("check", "ico cs-check") : "");
+    it.disabled = o.disabled;
+    it.onclick = function () { cselPick(sel, i); };
+    pop.appendChild(it);
+  });
+  document.body.appendChild(pop);
+  var r = btn.getBoundingClientRect(), ph = pop.offsetHeight, pw = Math.max(pop.offsetWidth, r.width, 220);
+  pop.style.minWidth = pw + "px";
+  var up = (window.innerHeight - r.bottom < ph + 12) && r.top > ph + 12;
+  pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pw - 8)) + "px";
+  pop.style.top = (up ? r.top - ph - 6 : r.bottom + 6) + "px";
+  pop.classList.toggle("up", up);
+  cselPop = pop; cselOwner = btn; btn.setAttribute("aria-expanded", "true");
+  var cur = pop.querySelector(".csel-opt.sel") || pop.querySelector(".csel-opt"); if (cur) cur.focus();
+}
+function cselPick(sel, i) {
+  if (sel.selectedIndex !== i) { sel.selectedIndex = i; sel.dispatchEvent(new Event("input", { bubbles: true })); sel.dispatchEvent(new Event("change", { bubbles: true })); }
+  cselSync(sel); var b = sel._csBtn; cselClose(); if (b) b.focus();
+}
+function cselEnhance(root) {
+  (root.querySelectorAll ? root.querySelectorAll("select") : []).forEach(function (sel) {
+    if (sel._csBtn || sel.multiple) return;
+    var b = document.createElement("button"); b.type = "button"; b.className = "csel-btn" + (sel.id === "autoCmdSel" ? " pill" : "");
+    b.setAttribute("aria-haspopup", "listbox"); b.setAttribute("aria-expanded", "false");
+    if (sel.getAttribute("aria-label")) b.setAttribute("aria-label", sel.getAttribute("aria-label"));
+    b.innerHTML = (sel.id === "autoCmdSel" ? ico("tool") : "") + '<span class="cs-val"></span>' + ico("chev", "ico cs-chev");
+    sel.classList.add("csel-native"); sel.tabIndex = -1; sel.setAttribute("aria-hidden", "true");
+    sel.insertAdjacentElement("afterend", b); sel._csBtn = b;
+    b.onclick = function (e) { e.preventDefault(); e.stopPropagation(); cselOpen(sel); };
+    b.onkeydown = function (e) { if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === " ") { e.preventDefault(); cselOpen(sel); } };
+    sel.addEventListener("change", function () { cselSync(sel); });
+    cselSync(sel);
+  });
+}
+document.addEventListener("keydown", function (e) {
+  if (!cselPop) return;
+  var opts = Array.prototype.slice.call(cselPop.querySelectorAll(".csel-opt:not([disabled])")), i = opts.indexOf(document.activeElement);
+  if (e.key === "Escape") { e.preventDefault(); var b = cselOwner; cselClose(); if (b) b.focus(); }
+  else if (e.key === "ArrowDown") { e.preventDefault(); (opts[Math.min(opts.length - 1, i + 1)] || opts[0]).focus(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); (opts[Math.max(0, i - 1)] || opts[0]).focus(); }
+  else if (e.key === "Home") { e.preventDefault(); opts[0].focus(); }
+  else if (e.key === "End") { e.preventDefault(); opts[opts.length - 1].focus(); }
+  else if (e.key === "Enter" || e.key === " ") { if (i >= 0) { e.preventDefault(); opts[i].click(); } }
+  else if (e.key === "Tab") { cselClose(); }
+});
+document.addEventListener("mousedown", function (e) { if (cselPop && !cselPop.contains(e.target) && !(cselOwner && cselOwner.contains(e.target))) cselClose(); }, true);
+window.addEventListener("resize", cselClose);
+document.addEventListener("scroll", function (e) { if (cselPop && !cselPop.contains(e.target)) cselClose(); }, true);
+new MutationObserver(function (muts) {
+  var need = false;
+  muts.forEach(function (m) { Array.prototype.forEach.call(m.addedNodes, function (n) { if (n.nodeType === 1 && (n.tagName === "SELECT" || (n.querySelector && n.querySelector("select")))) need = true; });
+    if (m.type === "attributes" && m.target._csBtn) cselSync(m.target); });
+  if (need) cselEnhance(document);
+  document.querySelectorAll("select").forEach(cselSync);
+}).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "selected"] });
+cselEnhance(document);

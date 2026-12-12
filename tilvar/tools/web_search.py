@@ -133,7 +133,7 @@ class _HeaderClient:
 
 def _ddgs_sync(query: str, limit: int, region: str) -> list[dict]:
     from ddgs import DDGS
-    return DDGS(timeout=10).text(query, region=region, max_results=limit, backend="auto")
+    return DDGS(timeout=6).text(query, region=region, max_results=limit, backend="auto")
 
 
 async def p_ddgs(query, limit, opts, transport):
@@ -142,7 +142,7 @@ async def p_ddgs(query, limit, opts, transport):
     rows = None
     for i, reg in enumerate(regions):
         try:
-            rows = await asyncio.wait_for(asyncio.to_thread(_ddgs_sync, query, limit, reg), timeout=25)
+            rows = await asyncio.wait_for(asyncio.to_thread(_ddgs_sync, query, limit, reg), timeout=9)
         except ImportError as e:
             raise SearchError("ddgs paketi kurulu değil (pip install ddgs)") from e
         except Exception:  # noqa: BLE001  (no results in this region: try the worldwide one)
@@ -154,7 +154,7 @@ async def p_ddgs(query, limit, opts, transport):
     if rows:
         return [{"title": r.get("title", ""), "url": r.get("href") or r.get("url", ""), "snippet": r.get("body", "")} for r in rows]
     try:
-        rows = await asyncio.wait_for(asyncio.to_thread(_ddgs_sync, query, limit, regions[-1]), timeout=25)
+        rows = await asyncio.wait_for(asyncio.to_thread(_ddgs_sync, query, limit, regions[-1]), timeout=9)
     except ImportError as e:
         raise SearchError("ddgs paketi kurulu değil (pip install ddgs)") from e
     except asyncio.TimeoutError as e:
@@ -464,7 +464,10 @@ def _dedupe_key(url: str) -> str:
     return (p.netloc.lower().removeprefix("www.") + p.path.rstrip("/") + ("?" + p.query if p.query else "")).lower()
 
 
-async def _run_chain(query: str, limit: int, opts: dict, transport) -> tuple[str, list[dict], list[str]]:
+PROVIDER_TIMEOUT = 12.0  # each provider gets its own short budget
+
+
+async def _run_chain(query: str, limit: int, opts: dict, transport, partial: dict | None = None) -> tuple[str, list[dict], list[str]]:
     import time
     failures: list[str] = []
     merged: list[dict] = []
@@ -476,11 +479,16 @@ async def _run_chain(query: str, limit: int, opts: dict, transport) -> tuple[str
             failures.append(f"{DISPLAY[name]}: beklemede (önceki engel)")
             continue
         try:
-            rows = await PROVIDERS[name](query, limit, opts, transport)
+            _pt = float(opts.get("provider_timeout", PROVIDER_TIMEOUT))
+            rows = await asyncio.wait_for(PROVIDERS[name](query, limit, opts, transport), timeout=_pt)
         except BotCheck as e:
             _cooldown[name] = time.monotonic() + COOLDOWN_SECONDS
             failures.append(f"{DISPLAY[name]}: bot doğrulaması/limit ({e})")
             log.warning("web_search provider=%s bot_check", name)
+            continue
+        except asyncio.TimeoutError:
+            failures.append(f"{DISPLAY[name]}: zaman aşımı ({int(_pt)} sn)")
+            log.warning("web_search provider=%s timeout", name)
             continue
         except Exception as e:  # network, parse, quota...
             failures.append(f"{DISPLAY[name]}: {type(e).__name__}" + (f" ({e})" if isinstance(e, SearchError) else ""))
@@ -491,6 +499,10 @@ async def _run_chain(query: str, limit: int, opts: dict, transport) -> tuple[str
             failures.append(f"{DISPLAY[name]}: sonuç yok")
             continue
         answered.append(name)
+        if partial is not None:
+            partial["rows"] = list(merged) + [r for r in rows if _dedupe_key(r["url"]) not in seen]
+            partial["answered"] = list(answered)
+            partial["failures"] = list(failures)
         for r in rows:
             k = _dedupe_key(r["url"])
             if k not in seen:
@@ -506,10 +518,10 @@ async def _run_chain(query: str, limit: int, opts: dict, transport) -> tuple[str
     raise SearchError("; ".join(failures) or "sağlayıcı yok")
 
 
-async def search_with_fallback(query: str, limit: int, opts: dict, transport=None) -> tuple[str, list[dict], list[str]]:
+async def search_with_fallback(query: str, limit: int, opts: dict, transport=None, partial: dict | None = None) -> tuple[str, list[dict], list[str]]:
     """Returns (provider_label, results, failures). Raises SearchError if every provider failed."""
     try:
-        return await _run_chain(query, limit, opts, transport)
+        return await _run_chain(query, limit, opts, transport, partial)
     except SearchError as first:
         terms = [w for w in re.findall(r"[\wçğıöşüÇĞİÖŞÜ.+#-]+", query) if w.lower() not in _STOP and w.lower() not in _QUESTION_WORDS]
         stripped = " ".join(terms).strip()
@@ -517,7 +529,7 @@ async def search_with_fallback(query: str, limit: int, opts: dict, transport=Non
             stripped = '"' + stripped + '"' if len(terms) <= 3 else stripped
         if stripped and stripped.lower() != query.lower() and len(stripped) >= 2:
             try:
-                name, rows, failures = await _run_chain(stripped, limit, opts, transport)
+                name, rows, failures = await _run_chain(stripped, limit, opts, transport, partial)
                 return name, rows, failures + [f"ilk sorgu: {first}"]
             except SearchError as second:
                 raise SearchError(f"{first}; sadeleştirilmiş sorgu '{stripped}': {second}") from None
@@ -570,6 +582,7 @@ async def probe_site(term: str, ctx) -> dict | None:
 @register_tool
 class WebSearchTool(Tool):
     name = "web_search"
+    timeout = 75.0  # larger than the sum of per-provider budgets
     description = "İnternette arama yapar; başlık, URL ve kısa özet döndürür. Güncel bilgi gerekince kullan."
     parameters = {"type": "object", "properties": {
         "query": {"type": "string", "description": "Arama sorgusu"},
@@ -601,8 +614,23 @@ class WebSearchTool(Tool):
             limit = max(1, min(int(args.get("max_results") or ctx.options.get("max_results", 5)), 10))
         except (TypeError, ValueError):
             limit = 5
+        partial: dict = {}
+        budget = float((ctx.options or {}).get("budget_seconds", 60))
         try:
-            name, rows, failures = await search_with_fallback(query, limit, ctx.options or {}, ctx.services.get("http_transport"))
+            name, rows, failures = await asyncio.wait_for(
+                search_with_fallback(query, limit, ctx.options or {}, ctx.services.get("http_transport"), partial), timeout=budget)
+        except (asyncio.TimeoutError, asyncio.CancelledError) as e:
+            rows = partial.get("rows") or []
+            fails = "; ".join(partial.get("failures") or []) or "sağlayıcılar süre içinde yanıt vermedi"
+            if isinstance(e, asyncio.CancelledError) and not rows:
+                raise
+            if rows:
+                lines = [f"Arama sağlayıcısı: {', '.join(DISPLAY.get(n, n) for n in partial.get('answered') or []) or '-'}",
+                         f"Not: arama süre sınırına ({int(budget)} sn) ulaştı; kısmi sonuçlar gösteriliyor. Başarısız/atlanan sağlayıcılar: {fails}"]
+                lines += [f"{i}. {x['title']}\n   URL: {x['url']}\n   {x.get('snippet', '')}" for i, x in enumerate(rows, 1)]
+                return ToolResult(content="\n".join(lines), sources=[Source(url=x["url"], title=x["title"], tool=self.name) for x in rows])
+            return ToolResult(content=f"Hata: arama süre sınırına ({int(budget)} sn) ulaştı ve sonuç alınamadı. Başarısız sağlayıcılar: {fails}",
+                              is_error=True)
         except SearchError as e:
             return ToolResult(content=f"Hata: hiçbir arama sağlayıcısı sonuç veremedi. {e}", is_error=True)
         tried, note = [query], ""

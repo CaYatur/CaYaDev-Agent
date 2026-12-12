@@ -74,7 +74,7 @@ jobs:
           Compress-Archive -Path "dist/CaYaDev Agent" -DestinationPath "dist/CaYaDev-Agent-Portable-${{ steps.ver.outputs.version }}.zip"
           Get-ChildItem dist -File | Format-Table Name, Length
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: CaYaDev-Agent-${{ steps.ver.outputs.version }}
           path: |
