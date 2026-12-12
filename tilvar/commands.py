@@ -97,7 +97,7 @@ def build_argv(command: str, shell_kind: str = "auto") -> list[str]:
             return ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
                     re.sub(r"^(powershell|pwsh)(\.exe)?\s+(-NoProfile\s+)?(-Command\s+)?", "", c, flags=re.I)]
         return ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
-                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; " + c]
+                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $OutputEncoding=[Text.Encoding]::UTF8; " + ("& " + c if c[:1] in ('"', "'") else c)]
     return ["/bin/bash", "-c", c]
 
 
