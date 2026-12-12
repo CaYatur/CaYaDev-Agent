@@ -2,6 +2,9 @@
 #ifndef AppVersion
   #define AppVersion "1.0.0"
 #endif
+#ifndef NumVersion
+  #define NumVersion "1.0.0"
+#endif
 #define AppName "CaYaDev Agent"
 #define AppExe "CaYaDev Agent.exe"
 
@@ -31,7 +34,7 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#NumVersion}
 VersionInfoCompany=CaYaDev
 VersionInfoProductName={#AppName}
 

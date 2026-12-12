@@ -27,6 +27,7 @@ jobs:
           elseif ("${{ inputs.version }}") { $v = "${{ inputs.version }}".TrimStart("v") }
           else { $v = "0.0.0-dev" }
           "version=$v" >> $env:GITHUB_OUTPUT
+          "num=$($v.Split('-')[0])" >> $env:GITHUB_OUTPUT
           Write-Host "Sürüm: $v"
 
       - uses: actions/setup-python@v5
@@ -68,7 +69,7 @@ jobs:
         shell: pwsh
         run: |
           $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
-          & (Join-Path $pf86 'Inno Setup 6\ISCC.exe') "/DAppVersion=${{ steps.ver.outputs.version }}" packaging/installer.iss
+          & (Join-Path $pf86 'Inno Setup 6\ISCC.exe') "/DAppVersion=${{ steps.ver.outputs.version }}" "/DNumVersion=${{ steps.ver.outputs.num }}" packaging/installer.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC başarısız" }
           Compress-Archive -Path "dist/CaYaDev Agent" -DestinationPath "dist/CaYaDev-Agent-Portable-${{ steps.ver.outputs.version }}.zip"
           Get-ChildItem dist -File | Format-Table Name, Length

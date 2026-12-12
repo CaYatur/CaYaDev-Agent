@@ -10,6 +10,6 @@ $py = ".venv-build\Scripts\python.exe"
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller basarisiz" }
 $pf86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
 $iscc = @((Join-Path $pf86 'Inno Setup 6\ISCC.exe'), (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')) | Where-Object { Test-Path $_ } | Select-Object -First 1
-if ($iscc) { & $iscc "/DAppVersion=$Version" packaging\installer.iss } else { Write-Warning "Inno Setup 6 bulunamadi; sadece dist\CaYaDev Agent olusturuldu." }
+if ($iscc) { & $iscc "/DAppVersion=$Version" "/DNumVersion=$($Version.Split('-')[0])" packaging\installer.iss } else { Write-Warning "Inno Setup 6 bulunamadi; sadece dist\CaYaDev Agent olusturuldu." }
 Compress-Archive -Path "dist\CaYaDev Agent" -DestinationPath "dist\CaYaDev-Agent-Portable-$Version.zip" -Force
 Get-ChildItem dist -File | Format-Table Name, Length
