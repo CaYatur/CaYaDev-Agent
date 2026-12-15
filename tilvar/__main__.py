@@ -1,4 +1,7 @@
-"""Start Tilvar: python -m tilvar [--host H] [--port P] [--config PATH] [--demo]"""
+"""Start Tilvar: python -m tilvar [--host H] [--port P] [--config PATH] [--demo]
+
+Terminal chat: python -m tilvar chat [--model ID] [--think] [--no-tools] [--config PATH]
+"""
 from __future__ import annotations
 
 import argparse
@@ -9,6 +12,10 @@ import sys
 def main() -> None:
     if sys.version_info < (3, 11):
         sys.exit("Tilvar için Python 3.11 veya üstü gerekli.")
+    if len(sys.argv) > 1 and sys.argv[1] == "chat":
+        from .cli_chat import main as chat_main
+        chat_main(sys.argv[2:])
+        return
     ap = argparse.ArgumentParser(prog="tilvar", description="Tilvar ajan sunucusu ve sohbet arayüzü")
     ap.add_argument("--config", help="Yapılandırma dosyası (varsayılan: config.yaml)")
     ap.add_argument("--host")

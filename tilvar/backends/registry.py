@@ -11,10 +11,11 @@ from .base import ChatBackend
 from .mock import MockBackend
 from .ollama import OllamaBackend
 from .openai_compat import OpenAICompatBackend
+from .tilvar_llamacpp import TilvarLlamaCppBackend
 
 log = logging.getLogger("tilvar.models")
 
-_BACKENDS = {"ollama": OllamaBackend, "openai": OpenAICompatBackend, "mock": MockBackend}
+_BACKENDS = {"ollama": OllamaBackend, "openai": OpenAICompatBackend, "tilvar": TilvarLlamaCppBackend, "mock": MockBackend}
 
 
 def create_backend(ep: EndpointConfig) -> ChatBackend:
