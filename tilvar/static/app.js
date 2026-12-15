@@ -1365,7 +1365,7 @@ async function refreshSettings() { state.settings = await api("/settings"); rend
 function renderModelsTab() {
   var c = state.settings.config, ad = state.settings.adapters;
   var epCard = function (e) {
-    return '<div class="card ep"><div class="row">' + field("Kimlik", "id", e.id) + selectField("Tür", "type", ["ollama", "openai", "mock"], e.type) + field("Adres (base URL)", "base_url", e.base_url, "", "grow") + field("API anahtarı (opsiyonel)", "api_key", e.api_key) +
+    return '<div class="card ep"><div class="row">' + field("Kimlik", "id", e.id) + selectField("Tür", "type", ["ollama", "openai", "tilvar", "mock"], e.type) + field("Adres (base URL)", "base_url", e.base_url, "", "grow") + field("API anahtarı (opsiyonel)", "api_key", e.api_key) +
       '</div><div class="row">' + selectField("Yüklü modelleri otomatik listele", "auto_discover", YESNO, String(!!e.auto_discover)) + field("Önek", "discover_prefix", e.discover_prefix) + selectField("Araç biçimi (adapter)", "adapter", ad, e.adapter) +
       '<button type="button" class="btn small danger rm">' + ico("trash") + "Kaldır</button></div>" +
       '<details class="adv"><summary>' + ico("sliders") + 'Bağlantı, bellek ve dayanıklılık ayarları</summary><div class="row">' +
