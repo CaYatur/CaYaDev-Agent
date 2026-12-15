@@ -51,6 +51,17 @@ endpoints:
     auto_discover: true
     adapter: openai_tools
 
+  # Tilvar (GGUF) - Tilvar'ı destekleyen llama-server: llama-server -m tilvar.gguf --port 8080
+  # İstemi Tilvar'ın eğitimdeki biçimiyle kurar, araç çağrılarını özel tokenlardan okur (adapter gerekmez).
+  - id: tilvar
+    type: tilvar
+    base_url: http://localhost:8080
+    enabled: false
+    auto_discover: false
+    options:
+      temperature: 0.3
+      tilvar_system: short   # short | keep | none
+
   - id: mock
     type: mock
     base_url: ""
@@ -62,7 +73,7 @@ models:
     endpoint: ollama
     model: qwen2.5:3b        # GEÇİCİ: Tilvar hazır olunca sadece burası değişecek (örn. tilvar:latest)
     display_name: "Tilvar (geçici: qwen2.5:3b)"
-    adapter: auto            # auto | openai_tools | tagged_json | (ileride) tilvar_native
+    adapter: auto            # auto | openai_tools | tagged_json
     adapter_options: {}
     options:
       temperature: 0.3

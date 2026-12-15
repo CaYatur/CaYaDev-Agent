@@ -100,6 +100,10 @@ python -m tilvar                              # --port 8800 --config config.yaml
 
 `--demo` Ollama olmadan sahte bir modelle arayüzü denemenizi sağlar.
 
+Terminalde sohbet (sunucu gerekmez, aynı ajan ve araçlar): `python -m tilvar chat` (`--model ID`, `--think`, `--no-tools`). Sohbet içinde `/yeni`, `/model`, `/dusun`, `/araclar`, `/cik`.
+
+Tilvar modelini (GGUF) llama-server ile çalıştırmak için `type: tilvar` uç noktası kullanılır: [kılavuz](docs/KILAVUZ.md#tilvarı-çalıştırma-llama-server).
+
 Masaüstü penceresini kaynak koddan açmak için: `pip install -r requirements-desktop.txt` ve `python -m desktop`.
 
 ### Masaüstü uygulamasını derleme
