@@ -86,33 +86,36 @@ ollama list                   # yüklü modeller
 
 Yüklü bütün modeller arayüzdeki model seçicide ("Ollama / sunucuda yüklü" grubu) ve `GET /v1/models` listesinde otomatik görünür (model seçicinin yanındaki yenile düğmesi listeyi günceller). Araç desteği olmayan bir model seçilirse Tilvar bunu algılar ve o model için araçsız devam eder.
 
-### Tilvar'ı (GGUF) Ollama'ya ekleme
+### Tilvar'ı çalıştırma (llama-server)
 
-Eğitilen modeli GGUF'a çevirdikten sonra bir `Modelfile` oluşturun (şablon, eğitimdeki sohbet formatıyla aynı olmalı; aşağıdaki sadece örnektir):
+Tilvar kendi sohbet biçimini özel tokenlarla kullanır (`<|tool_call|>`, `<|cite|>`, `<|think|>`...). Bu biçim bir sohbet şablonuyla tam ifade edilemediği için Tilvar, `tilvar` türündeki uç noktayla çalışır: istemi eğitimdeki biçimle birebir aynı kurar (`tilvar/tilvar_format.py`), llama-server'ın ham `/completion` ucunu çağırır ve modelin ürettiği özel tokenları token kimliğinden geri okur. Ajan için Tilvar, yerel araç çağırma destekleyen bir model gibi görünür; ayrı bir adapter gerekmez (`adapter: auto`).
 
-```
-FROM ./tilvar-q4_k_m.gguf
-PARAMETER temperature 0.3
-PARAMETER num_ctx 8192
-TEMPLATE """{{- range .Messages }}<|{{ .Role }}|>{{ .Content }}<|end|>{{ end }}<|assistant|>"""
-PARAMETER stop "<|end|>"
-```
+Tilvar mimarisi henüz resmi llama.cpp'de (ve dolayısıyla Ollama'da) yok. Tilvar desteği eklenmiş llama.cpp, model Hugging Face'te yayımlanınca onunla birlikte paylaşılacak (yakında). Bu llama-server ile çalıştırın:
 
 ```bash
-ollama create tilvar -f Modelfile
-ollama run tilvar "Merhaba"
+llama-server -m tilvar-Q8_0.gguf --port 8080 -c 2048
 ```
 
-Sonra `config.yaml` içinde sadece model adını değiştirin:
+`config.yaml`:
 
 ```yaml
+endpoints:
+  - id: tilvar
+    type: tilvar
+    base_url: http://localhost:8080
+    auto_discover: false
+    options:
+      temperature: 0.3
+      tilvar_system: short   # short (eğitimdeki kısa sistem istemi + tarih, önerilen) | keep (ajanın sistem istemi) | none
 models:
   - id: tilvar
-    endpoint: ollama
-    model: tilvar:latest     # önceden qwen2.5:3b
+    endpoint: tilvar
+    model: tilvar
 ```
 
-Şablon Ollama'nın `tools` desteğini içermiyorsa `adapter: tagged_json` (veya ileride yazılacak `tilvar_native`) kullanın, aşağıya bakın.
+- Arama araçlarının (`web_search`, `search_docs`, `image_search`) sonuçları modele numaralı kaynaklar olarak verilir; modelin `<|cite|>2<|/cite|>` atıfları cevapta `[2]` olarak görünür.
+- Düşünme modu (`think: true` ya da arayüzdeki düşünme seçeneği) istemi `<|assistant|><|think|>` ile bitirir; düşünce açılır kutuda gösterilir.
+- Sunucudaki modelin tokenizer'ı Tilvar'ınki değilse (özel token kimlikleri uyuşmazsa) açık bir hata verilir.
 
 ### llama.cpp server
 
@@ -340,7 +343,7 @@ Araç çağrısı ayrıştırma katmanı değiştirilebilir (`tilvar/adapters/`)
 |---|---|
 | `openai_tools` (varsayılan) | Ollama/OpenAI yerel `tools` ve `tool_calls` formatı. Küçük modeller çağrıyı metin içinde JSON olarak yazarsa onu da yakalar (`parse_json_in_content`). |
 | `tagged_json` | Araç desteği olmayan modeller: araçlar prompta yazılır, çağrılar `adapter_options` ile verilen işaretler arasındaki JSON'dan okunur. İşaretler yapılandırmadan gelir, sabit kodlanmamıştır. |
-| `tilvar_native` | Henüz yok. Şablon: `tilvar/adapters/tilvar_template.py`. |
+| `tilvar_native` | Gerekmez: Tilvar, `tilvar` türündeki uç noktayla yerel araç çağırma destekleyen bir model gibi çalışır (yukarıdaki "Tilvar'ı çalıştırma" bölümü). Şablon başka özel token biçimleri için duruyor: `tilvar/adapters/tilvar_template.py`. |
 
 Arayüz (`ToolCallAdapter`):
 - `native_tools`: araçlar API'nin `tools` alanıyla mı gönderilecek?

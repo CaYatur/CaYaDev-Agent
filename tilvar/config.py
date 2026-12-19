@@ -36,10 +36,10 @@ class ServerSettings(BaseModel):
 
 
 class EndpointConfig(BaseModel):
-    """A model server (Ollama, llama.cpp server, any OpenAI compatible server, or mock)."""
+    """A model server (Ollama, llama.cpp server, any OpenAI compatible server, Tilvar on llama-server, or mock)."""
 
     id: str
-    type: Literal["ollama", "openai", "mock"] = "ollama"
+    type: Literal["ollama", "openai", "tilvar", "mock"] = "ollama"
     base_url: str = "http://localhost:11434"
     api_key: str = ""  # only for type=openai servers that need it
     enabled: bool = True
