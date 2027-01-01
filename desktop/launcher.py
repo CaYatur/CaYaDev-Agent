@@ -365,8 +365,8 @@ def _run_smoke_tilvar(home: Path, args: list[str]) -> int:
                 ):
                     if ch.text:
                         parts.append(ch.text)
-                    if ch.usage and ch.usage.completion_tokens:
-                        toks = ch.usage.completion_tokens
+                    if isinstance(ch.usage, dict) and ch.usage.get("completion_tokens"):
+                        toks = int(ch.usage["completion_tokens"])
                 gen_s = max(time.time() - t2, 1e-6)
                 return "".join(parts).strip(), toks, gen_s
 
