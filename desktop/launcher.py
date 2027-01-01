@@ -343,31 +343,38 @@ def _run_smoke_tilvar(home: Path, args: list[str]) -> int:
         result["tensor_sum"] = float(x.sum().item())
 
         if not skip_model:
-            from tilvar.tilvar_model import load_tilvar_model
-            from tilvar import tilvar_format as F
+            from tilvar.backends.tilvar_local import TilvarLocalBackend
+            from tilvar.config import EndpointConfig
 
+            ep = EndpointConfig(id="tilvar-local", type="tilvar_local", base_url="", auto_discover=True, num_ctx=2048)
+            backend = TilvarLocalBackend(ep, manager=mgr)
             t1 = time.time()
-            model, tok, cfg, dev = load_tilvar_model(mgr.model_dir, device="cpu")
+            _, _, _, dev = backend._get_loaded()
             result["load_seconds"] = round(time.time() - t1, 2)
             result["device"] = dev
-            prompt = F.format_prompt(
-                [{"role": "user", "content": "Merhaba, sen kimsin?"}],
-                tools=None,
-                enable_thinking=False,
-            )
-            ids = tok.encode(prompt).ids
-            t2 = time.time()
-            out_ids = []
-            for tid in model.generate_stream(ids, max_new_tokens=24, temperature=0.0):
-                if tid in (F.EOT_ID, F.EOS_ID):
-                    break
-                out_ids.append(tid)
-            gen_s = max(time.time() - t2, 1e-6)
-            text = tok.decode(out_ids, skip_special_tokens=True).strip()
+
+            async def _gen():
+                parts = []
+                toks = 0
+                t2 = time.time()
+                async for ch in backend.stream_chat(
+                    "tilvar",
+                    [{"role": "user", "content": "Merhaba, sen kimsin?"}],
+                    None,
+                    {"max_tokens": 32, "temperature": 0.0},
+                ):
+                    if ch.text:
+                        parts.append(ch.text)
+                    if ch.completion_tokens:
+                        toks = ch.completion_tokens
+                gen_s = max(time.time() - t2, 1e-6)
+                return "".join(parts).strip(), toks, gen_s
+
+            text, toks, gen_s = asyncio.run(_gen())
             result["generation"] = {
-                "tokens": len(out_ids),
+                "tokens": toks,
                 "seconds": round(gen_s, 3),
-                "tok_per_s": round(len(out_ids) / gen_s, 1),
+                "tok_per_s": round(toks / gen_s, 1) if toks else 0.0,
                 "text": text,
             }
             if not text:
