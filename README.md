@@ -24,7 +24,7 @@
 
 CaYaDev Agent, [Ollama](https://ollama.com) üzerinde çalışan yerel dil modelleri için bir **ajan sunucusu ve sohbet arayüzüdür**. Model bir araca ihtiyaç duyduğunda (web araması, sayfa okuma, hesap, dosya işlemleri, MCP araçları) aracı **sunucu kendisi çalıştırır** ve sonucu modele geri verir. Her şey senin bilgisayarında çalışır; sohbetlerin ve ayarların yerel bir SQLite veritabanında durur.
 
-Ollama'da yüklü **tüm modeller** otomatik listelenir: Qwen, Gemma, Llama, Phi, GPT-OSS, GLM ve diğerleri.
+CaYaDev'in kendi modeli **Tilvar v1** tek tıkla arayüzden indirilip kurulabilir (harici sunucu veya terminal komutu gerekmez). Ayrıca Ollama'da yüklü **tüm modeller** otomatik listelenir: Qwen, Gemma, Llama, Phi, GPT-OSS, GLM ve diğerleri.
 
 ## Özellikler
 
@@ -56,9 +56,19 @@ Ollama'da yüklü **tüm modeller** otomatik listelenir: Qwen, Gemma, Llama, Phi
 | **Model seçici** | **Botlar** |
 | <img src="docs/screenshots/05-model-picker.png" alt="Model seçici" width="440"> | <img src="docs/screenshots/04-bots.png" alt="Bot sohbeti" width="440"> |
 
+## CaYaDev Tilvar (tek tıkla indirme ve kurulum)
+
+[CaYatur/Tilvar](https://huggingface.co/CaYatur/Tilvar) (v1, 183M parametre, Apache-2.0) artık aktif! Tilvar yüklü olmayan bir bilgisayarda:
+
+1. Model seçicide, açılış ekranında veya **Ayarlar > Modeller** bölümünde **Tilvar modelini indir** düğmesi görünür.
+2. Tıkladığınızda resmi model dosyaları (~701 MB) canlı ilerleme göstergesiyle indirilir (iptal edilebilir, yarıda kalırsa kaldığı yerden devam eder), SHA-256 doğrulamasından geçer ve otomatik kurulur.
+3. Kurulum biter bitmez **Tilvar v1** seçilebilir hale gelir; sohbet, düşünme modu ve araç çağırma doğrudan çalışır (Ollama kurulu olmasa bile). Ayarlar > Modeller altından varsayılan yapılabilir, yeniden indirilebilir veya kaldırılabilir.
+
+> **Not:** Tilvar'ın özel mimarisi (`relu2`, `qk_norm`, `value_embed`, `unet_skip`) standart Ollama sürümlerinde henüz desteklenmediği için CaYaDev Agent, Tilvar'ı yerleşik yerel PyTorch + KV önbellek motoruyla çalıştırır. Kaynak koddan çalıştırırken gerekirse `pip install torch safetensors "tokenizers>=0.20,<1.0"` komutunu kullanın.
+
 ## Gereksinimler
 
-- **Ollama:** https://ollama.com/download adresinden kurun ve en az bir model indirin:
+- **Ollama (isteğe bağlı — Tilvar tek başına da çalışır):** https://ollama.com/download adresinden kurun ve en az bir model indirin:
   ```
   ollama pull qwen3.5:4b
   ```

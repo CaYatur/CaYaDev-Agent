@@ -12,20 +12,26 @@ from .mock import MockBackend
 from .ollama import OllamaBackend
 from .openai_compat import OpenAICompatBackend
 from .tilvar_llamacpp import TilvarLlamaCppBackend
+from .tilvar_local import TilvarLocalBackend
 
 log = logging.getLogger("tilvar.models")
 
-_BACKENDS = {"ollama": OllamaBackend, "openai": OpenAICompatBackend, "tilvar": TilvarLlamaCppBackend, "mock": MockBackend}
+_BACKENDS = {"ollama": OllamaBackend, "openai": OpenAICompatBackend, "tilvar": TilvarLlamaCppBackend, "tilvar_local": TilvarLocalBackend, "mock": MockBackend}
+
+_BUILTIN_TILVAR_EP = EndpointConfig(id="tilvar-local", type="tilvar_local", base_url="", auto_discover=True, num_ctx=2048)
 
 
-def create_backend(ep: EndpointConfig) -> ChatBackend:
+def create_backend(ep: EndpointConfig, tilvar_manager=None) -> ChatBackend:
+    if ep.type == "tilvar_local":
+        return TilvarLocalBackend(ep, manager=tilvar_manager)
     return _BACKENDS[ep.type](ep)
 
 
 class ModelRegistry:
-    def __init__(self, config_getter, cache_seconds: float = 30.0):
+    def __init__(self, config_getter, cache_seconds: float = 30.0, tilvar_manager=None):
         self._cfg = config_getter
         self.cache_seconds = cache_seconds
+        self._tilvar_manager = tilvar_manager
         self._discovered: dict[str, tuple[float, list[str]]] = {}
         self._status: dict[str, str] = {}
         self._overrides: dict[str, ChatBackend] = {}  # tests can inject backends
@@ -43,9 +49,11 @@ class ModelRegistry:
         if endpoint_id in self._overrides:
             return self._overrides[endpoint_id]
         ep = self.config.endpoint(endpoint_id)
+        if ep is None and endpoint_id == _BUILTIN_TILVAR_EP.id and self._tilvar_manager is not None:
+            ep = _BUILTIN_TILVAR_EP
         if ep is None:
             raise BackendError(f"Uç nokta bulunamadı: {endpoint_id}", 404)
-        return create_backend(ep)
+        return create_backend(ep, tilvar_manager=self._tilvar_manager)
 
     def invalidate(self) -> None:
         self._discovered.clear()
@@ -73,6 +81,8 @@ class ModelRegistry:
     async def model_info(self, m: ResolvedModel) -> dict:
         """{"capabilities": [...], "context_length": int|None}; cached 10 min (short negative cache on failure)."""
         ep = self.config.endpoint(m.endpoint_id)
+        if ep is None and m.endpoint_id == _BUILTIN_TILVAR_EP.id and self._tilvar_manager is not None:
+            ep = _BUILTIN_TILVAR_EP
         if ep is None:
             return {"capabilities": [], "context_length": None}
         if ep.type == "mock":
@@ -118,6 +128,8 @@ class ModelRegistry:
 
     async def warm_up(self, m: ResolvedModel, num_ctx: int | None = None) -> bool:
         ep = self.config.endpoint(m.endpoint_id)
+        if ep is None and m.endpoint_id == _BUILTIN_TILVAR_EP.id and self._tilvar_manager is not None:
+            ep = _BUILTIN_TILVAR_EP
         if ep is None:
             return False
         info = await self.model_info(m)
@@ -142,6 +154,8 @@ class ModelRegistry:
                                      display_name=m.display_name or m.id, vision=m.vision))
             seen.add(m.id)
         eps = [e for e in cfg.endpoints if e.enabled and e.auto_discover]
+        if self._tilvar_manager is not None and not any(e.type == "tilvar_local" for e in cfg.endpoints):
+            eps = [_BUILTIN_TILVAR_EP] + eps
         results = await asyncio.gather(*(self._discover(e, force) for e in eps))
         for ep, names in zip(eps, results):
             for n in names:
@@ -149,8 +163,9 @@ class ModelRegistry:
                 if mid in seen:
                     continue
                 seen.add(mid)
+                disp = "Tilvar v1" if ep.type == "tilvar_local" else f"{n} ({ep.id})"
                 out.append(ResolvedModel(id=mid, endpoint_id=ep.id, backend_model=n, adapter=ep.adapter,
-                                         display_name=f"{n} ({ep.id})", discovered=True, vision=ep.vision))
+                                         display_name=disp, discovered=True, vision=ep.vision))
         return out
 
     def details(self, m: ResolvedModel) -> dict:

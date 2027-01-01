@@ -20,9 +20,19 @@ server:
 # Varsayılan model (UI'da seçili gelir, istekte "model" verilmezse kullanılır)
 default_model: tilvar
 
-# Model sunucuları. type: ollama (yerel Ollama API) | openai (OpenAI uyumlu: llama.cpp server,
-# Ollama /v1, LM Studio, vLLM...) | mock (sahte model, Ollama olmadan deneme/test)
+# Model sunucuları. type: tilvar_local (yerleşik Tilvar PyTorch motoru) | ollama (yerel Ollama API)
+# | openai (OpenAI uyumlu: llama.cpp server, Ollama /v1, LM Studio, vLLM...) | tilvar (yamalı llama-server) | mock
 endpoints:
+  - id: tilvar-local
+    type: tilvar_local
+    base_url: ""            # boş bırakılırsa <data_dir>/models/tilvar-v1 kullanılır (arayüzden tek tıkla indirilir)
+    auto_discover: true
+    num_ctx: 2048
+    options:
+      temperature: 0.0
+      repeat_penalty: 1.1
+      tilvar_system: short  # short (önerilen) | keep | none
+
   - id: ollama
     type: ollama
     base_url: http://localhost:11434

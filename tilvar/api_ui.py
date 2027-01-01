@@ -58,8 +58,8 @@ async def app_info(request: Request):
     return {"name": cfg.app.name, "tagline": cfg.app.tagline}
 
 
-GROUPS = [("qwen", "Qwen"), ("gemma", "Gemma"), ("llama", "Llama"), ("phi", "Phi"), ("gpt-oss", "GPT-OSS"), ("glm", "GLM")]
-GROUP_ORDER = ["Tanımlı modeller", "Qwen", "Gemma", "Llama", "Phi", "GPT-OSS", "GLM", "Diğer"]
+GROUPS = [("tilvar", "CaYaDev"), ("qwen", "Qwen"), ("gemma", "Gemma"), ("llama", "Llama"), ("phi", "Phi"), ("gpt-oss", "GPT-OSS"), ("glm", "GLM")]
+GROUP_ORDER = ["Tanımlı modeller", "CaYaDev", "Qwen", "Gemma", "Llama", "Phi", "GPT-OSS", "GLM", "Diğer"]
 
 
 def model_group(name: str) -> str:
@@ -98,9 +98,10 @@ async def models(request: Request, refresh: bool = False):
         det = st.models.details(m)
         vision = m.vision if m.vision is not None else "vision" in caps
         tmode = think_mode(m.backend_model, caps)
-        name = clean_model_name(m.display_name if not m.discovered else m.backend_model)
+        kind = ep.type if ep else ("tilvar_local" if m.endpoint_id == "tilvar-local" else "")
+        name = m.display_name if kind == "tilvar_local" else clean_model_name(m.display_name if not m.discovered else m.backend_model)
         out.append({"id": m.id, "display_name": m.display_name, "name": name, "endpoint": m.endpoint_id,
-                    "backend_model": m.backend_model, "discovered": m.discovered, "adapter": m.adapter, "kind": ep.type if ep else "",
+                    "backend_model": m.backend_model, "discovered": m.discovered, "adapter": m.adapter, "kind": kind,
                     "group": model_group(m.backend_model) if m.discovered else "Tanımlı modeller",
                     "family_group": model_group(m.backend_model),
                     "size": det.get("size") or 0, "parameter_size": det.get("parameter_size") or info.get("parameter_size") or "",
@@ -115,7 +116,7 @@ async def models(request: Request, refresh: bool = False):
     if default not in ids and out:
         default = out[0]["id"]
     return {"default": default, "debug": st.config.server.debug, "group_order": GROUP_ORDER,
-            "endpoint_status": st.models.endpoint_status(), "models": out}
+            "endpoint_status": st.models.endpoint_status(), "models": out, "tilvar": st.tilvar_manager.status()}
 
 
 @router.post("/warmup")
@@ -128,10 +129,54 @@ async def warmup(request: Request):
     except BackendError as e:
         raise HTTPException(e.status, str(e))
     ep = st.config.endpoint(m.endpoint_id)
+    is_tilvar_local = (ep is not None and ep.type == "tilvar_local") or m.endpoint_id == "tilvar-local"
+    if is_tilvar_local:
+        asyncio.create_task(st.models.warm_up(m))
+        return {"ok": True}
     if ep is None or ep.type != "ollama" or not ep.warmup_on_select:
         return {"ok": False, "skipped": True}
     asyncio.create_task(st.models.warm_up(m, num_ctx=_norm_num_ctx(body.get("num_ctx"))))
     return {"ok": True}
+
+
+# ---------- CaYaDev Tilvar otomatik indirme ve yönetim ----------
+
+@router.get("/tilvar/status")
+async def tilvar_status(request: Request):
+    return request.app.state.tilvar.tilvar_manager.status()
+
+
+@router.post("/tilvar/install")
+async def tilvar_install(request: Request):
+    st = request.app.state.tilvar
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    force = bool(body.get("force")) if isinstance(body, dict) else False
+    return st.tilvar_manager.start_install(force=force)
+
+
+@router.post("/tilvar/cancel")
+async def tilvar_cancel(request: Request):
+    return request.app.state.tilvar.tilvar_manager.cancel()
+
+
+@router.delete("/tilvar")
+async def tilvar_remove(request: Request):
+    st = request.app.state.tilvar
+    return await st.tilvar_manager.remove()
+
+
+@router.post("/tilvar/default")
+async def tilvar_set_default(request: Request):
+    st = request.app.state.tilvar
+    if not st.tilvar_manager.is_installed():
+        raise HTTPException(400, "Tilvar henüz kurulu değil.")
+    cfg = st.config.model_copy(deep=True)
+    cfg.default_model = "tilvar"
+    st.store.save(cfg)
+    return {"ok": True, "default_model": "tilvar"}
 
 
 @router.get("/loaded")
