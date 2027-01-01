@@ -30,7 +30,8 @@ from .context import (SUMMARY_PROMPT, clean_binary, compact_view, estimate_token
                       mechanical_summary, messages_tokens, render_for_summary, smart_truncate)
 from .logging_setup import redact
 from .multimodal import image_urls, messages_have_images
-from .prompts import TIME_WRAP_NOTE, AUTO_SEARCH_NUDGE, CONTINUE_PROMPT, LOOP_NOTE, LOOP_NUDGE, STEP_LIMIT_NOTE, build_system_prompt
+from .prompts import (AUTO_SEARCH_NUDGE, CONTINUE_PROMPT, EMPTY_AFTER_TOOL_NUDGE, LENGTH_EMPTY_NUDGE, LOOP_NOTE,
+                      LOOP_NUDGE, STEP_LIMIT_NOTE, TIME_WRAP_NOTE, build_system_prompt)
 from .thinking import effort_to_think, normalize_think, think_mode, think_to_effort
 from .toolparse import resolve_tool_name, suggest_names
 from .toolselect import is_chitchat, is_datetime_question, needs_search, search_query, select_tools
@@ -641,6 +642,13 @@ class Agent:
         finish = "stop"
         partial = ""  # stitched output of length-truncated steps
         continuations = 0
+        empty_retries = 0
+        max_empty_retries = 2
+        retry_nudge = ""
+        stop_reason: str | None = None
+        force_compact = False
+        ctx_warned = False
+        step_limit_noticed = False
         loop_counts: dict[str, int] = {}
         loop_stop = False
         summary_event: dict | None = None
@@ -701,10 +709,16 @@ class Agent:
                 notes.append(auto_note)
             if limit_hit:
                 notes.append(STEP_LIMIT_NOTE)
+                if not step_limit_noticed:
+                    step_limit_noticed = True
+                    yield {"type": "notice", "text": f"Adım sınırına ulaşıldı ({max_steps}); araçlar kapatılıp son yanıt isteniyor."}
             elif loop_stop:
                 notes.append(LOOP_NOTE)
             if wrap_up and not (limit_hit or loop_stop):
                 notes.append(TIME_WRAP_NOTE)
+            if retry_nudge:
+                notes.append(retry_nudge)
+                retry_nudge = ""
             msgs = convo + [{"role": "system", "content": n} for n in notes]
             if continuing:
                 msgs = msgs + [{"role": "assistant", "content": partial}, {"role": "user", "content": CONTINUE_PROMPT}]
@@ -721,7 +735,10 @@ class Agent:
                 tools_tokens = estimate_tokens(json.dumps(step_tools, ensure_ascii=False)) if step_tools else 0
                 est = messages_tokens(send_msgs) + (tools_tokens if send_tools else 0)
                 tok_budget = int(budget * (0.6 if overflow_level == 1 else 0.4 if overflow_level >= 2 else 1.0))
-                if est > tok_budget:
+                if force_compact and est <= tok_budget:
+                    tok_budget = max(512, int(est * 0.75))
+                if est > tok_budget or force_compact:
+                    force_compact = False
                     # 1) cheap: fold older tool steps; 2) summarise older turns with the model; 3) shorten / drop
                     folded_probe, _ = fold_old_steps([dict(m) for m in msgs], a.keep_recent_steps)
                     over = messages_tokens(folded_probe) + tools_tokens > tok_budget
@@ -804,8 +821,17 @@ class Agent:
             emitted, parser_used = result["emitted"], result["parser"]
             step_metrics.append(result["metrics"])
             if step_usage:
-                usage["prompt_tokens"] += step_usage.get("prompt_tokens", 0)
-                usage["completion_tokens"] += step_usage.get("completion_tokens", 0)
+                p_tok = step_usage.get("prompt_tokens", 0) or 0
+                c_tok = step_usage.get("completion_tokens", 0) or 0
+                usage["prompt_tokens"] += p_tok
+                usage["completion_tokens"] += c_tok
+                if p_tok > 0:
+                    last_ctx = {"used": p_tok + c_tok, "total": ctx_total}
+                    if ctx_total > 0 and (p_tok >= int(ctx_total * 0.92) or p_tok + c_tok >= int(ctx_total * 0.95)):
+                        force_compact = True
+                        if not ctx_warned:
+                            ctx_warned = True
+                            yield {"type": "notice", "text": "Bağlam penceresi dolmak üzere; sonraki adımda konuşma sıkıştırılacak."}
             parsed = use_adapter.parse(text, native_calls)
             calls = parsed.tool_calls if step_tools else []
             if not calls:
@@ -817,13 +843,55 @@ class Agent:
                 elif not continuing and emitted.strip() and not step_text.startswith(emitted.strip()[:20]):
                     yield {"type": "reset"}
                     yield {"type": "delta", "text": step_text}
-                if finish == "length" and continuations < a.max_continuations and step_text.strip():
-                    partial += step_text
-                    continuations += 1
-                    step -= 1  # continuations do not use up tool steps
-                    yield {"type": "notice", "text": f"Cevap uzunluk sınırında kesildi; devam ettiriliyor ({continuations}/{a.max_continuations})."}
-                    continue
+                if finish == "length" and continuations < a.max_continuations:
+                    if step_text.strip():
+                        partial += step_text
+                        continuations += 1
+                        step -= 1  # continuations do not use up tool steps
+                        yield {"type": "notice", "text": f"Cevap uzunluk sınırında kesildi; devam ettiriliyor ({continuations}/{a.max_continuations})."}
+                        continue
+                    elif not timed_out:
+                        continuations += 1
+                        step -= 1
+                        retry_nudge = LENGTH_EMPTY_NUDGE
+                        yield {"type": "notice", "text": f"Adım görünür yanıt üretmeden uzunluk sınırında kesildi; yeniden deneniyor ({continuations}/{a.max_continuations})."}
+                        continue
+                if not (partial + step_text).strip():
+                    if finish != "length" and empty_retries < max_empty_retries and not timed_out and (step > 1 or bool(produced)):
+                        empty_retries += 1
+                        step -= 1
+                        retry_nudge = EMPTY_AFTER_TOOL_NUDGE
+                        yield {"type": "notice", "text": f"Model araç sonrasında boş yanıt döndü; devam etmesi isteniyor ({empty_retries}/{max_empty_retries})."}
+                        continue
+                    if finish == "length":
+                        stop_reason = "length"
+                    elif limit_hit:
+                        stop_reason = "step_limit"
+                    elif loop_stop:
+                        stop_reason = "loop_limit"
+                    elif timed_out:
+                        stop_reason = "time_limit"
+                    else:
+                        stop_reason = "empty"
+                else:
+                    if finish == "length":
+                        stop_reason = "length"
+                    elif limit_hit:
+                        stop_reason = "step_limit"
+                    elif loop_stop:
+                        stop_reason = "loop_limit"
+                    elif timed_out:
+                        stop_reason = "time_limit"
                 final_text = partial + step_text
+                if not final_text.strip() and not timed_out and (step > 1 or bool(produced) or finish == "length"):
+                    _fallback_msgs = {
+                        "length": "Model, adım başına çıktı uzunluğu sınırına (max_output_tokens) ulaştığı için görünür bir yanıt üretemeden durdu. Ayarlardan 'max_output_tokens' değerini artırabilir veya işi daha küçük adımlara bölebilirsiniz.",
+                        "step_limit": f"Adım sınırına (max_steps={max_steps}) ulaşıldığı için işlem tamamlanamadan durdu. Ayarlardan 'max_steps' değerini artırabilir veya 'devam et' yazarak sürdürebilirsiniz.",
+                        "loop_limit": "Aynı araç çağrısı tekrarlandığı için döngü durduruldu ve model görünür bir yanıt üretmedi.",
+                        "empty": "Model araç adımlarından sonra görünür bir yanıt üretmeden durdu. 'Devam et' yazarak yeniden deneyebilir veya farklı bir model seçebilirsiniz.",
+                    }
+                    final_text = _fallback_msgs.get(stop_reason or "empty", _fallback_msgs["empty"])
+                    yield {"type": "delta", "text": final_text}
                 convo.append({"role": "assistant", "content": final_text})
                 produced.append({"role": "assistant", "content": final_text, **_take_think()})
                 break
@@ -985,6 +1053,7 @@ class Agent:
 
         produced[:] = [m for m in produced if not (isinstance(m, dict) and m.get("_viewed"))]  # viewed images are transient
         if timed_out and not final_text.strip():
+            stop_reason = "time_limit"
             gathered = [m for m in produced if m.get("role") == "tool" and (m.get("content") or "").strip()]
             final_text = partial.strip() or ("Süre sınırına ulaşıldığı için yanıt tamamlanamadı." + (
                 " O ana kadar toplanan son araç sonucu:\n\n" + (gathered[-1].get("content") or "")[:1500] if gathered else ""))
@@ -1023,11 +1092,11 @@ class Agent:
             if isinstance(m, dict):
                 m.pop("_tool_error", None)
         yield self._final(model.id, final_text, "length" if finish == "length" else "stop", [], sources, usage,
-                          step, produced, None, summary_event, last_ctx, metrics=mk_metrics())
+                          step, produced, None, summary_event, last_ctx, metrics=mk_metrics(), stop_reason=stop_reason)
 
     @staticmethod
     def _final(model_id, content, finish_reason, client_calls, sources, usage, steps, new_messages, visible,
-               summary=None, ctx=None, metrics=None):
+               summary=None, ctx=None, metrics=None, stop_reason=None):
         seen, uniq = set(), []
         for s in sources:
             if s.url and s.url not in seen:
@@ -1036,4 +1105,5 @@ class Agent:
         return {"type": "final", "model": model_id, "content": content, "finish_reason": finish_reason,
                 "tool_calls": [c.to_openai() for c in client_calls], "sources": uniq,
                 "usage": {**usage, "total_tokens": usage["prompt_tokens"] + usage["completion_tokens"]},
-                "steps": steps, "new_messages": list(new_messages), "summary": summary, "context": ctx, "metrics": metrics}
+                "steps": steps, "new_messages": list(new_messages), "summary": summary, "context": ctx, "metrics": metrics,
+                "stop_reason": stop_reason}

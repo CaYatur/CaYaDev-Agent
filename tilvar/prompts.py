@@ -19,6 +19,14 @@ AUTO_SEARCH_NUDGE = ("Bu soru belirli bir ad, ürün, proje, kişi ya da güncel
 TIME_WRAP_NOTE = ("Süre sınırına yaklaşıldı. Artık araç çağırma; şu ana kadar topladığın araç sonuçlarıyla soruyu yanıtla. "
                   "Eksik kalan noktaları kısaca belirt.")
 CONTINUE_PROMPT = "Cevabın uzunluk sınırında kesildi. Kaldığın yerden, daha önce yazdıklarını tekrar etmeden devam et."
+EMPTY_AFTER_TOOL_NUDGE = (
+    "Son araç sonuçlarını aldın ama kullanıcıya görünür bir yanıt üretmedin. Yarım kalan işe araç kullanarak devam et "
+    "ya da elde ettiğin sonuçlarla kullanıcıya net bir Türkçe yanıt yaz."
+)
+LENGTH_EMPTY_NUDGE = (
+    "Önceki adım uzunluk sınırında (num_predict) görünür yanıt üretmeden kesildi (çok büyük bir araç çağrısı veya "
+    "uzun düşünme yüzünden olabilir). İşlemi daha küçük adımlara böl ya da mevcut bilgilerle kısa ve net bir Türkçe yanıt ver."
+)
 
 
 def _first_sentence(text: str, limit: int = 110) -> str:

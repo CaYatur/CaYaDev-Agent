@@ -72,7 +72,7 @@ class TilvarLlamaCppBackend(ChatBackend):
                 ctx = (p.get("default_generation_settings") or {}).get("n_ctx") or p.get("n_ctx")
         return {"capabilities": await self.capabilities(model), "context_length": ctx}
 
-    async def warm_up(self, model: str) -> bool:
+    async def warm_up(self, model: str, num_ctx: int | None = None) -> bool:
         return await self._alive()
 
     async def _alive(self) -> bool:

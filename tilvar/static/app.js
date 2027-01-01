@@ -741,6 +741,10 @@ async function openConversation(id, opts) {
         if (r) { toolResult(cur, { id: tc.id, thumb: r.meta && r.meta.thumb, saved_path: r.meta && r.meta.saved_path, content: r.content, is_error: (r.content || "").indexOf("Hata:") === 0 }); if (r.meta && r.meta.file_change) renderFileChange(cur.querySelector('.tool[data-id="' + CSS.escape(tc.id) + '"]'), r.meta.file_change); }
       });
       if (m.meta && m.meta.stopped) addNote(cur, "Durduruldu", "muted");
+      if (m.meta && m.meta.finish_reason === "length") addNote(cur, "Cevap uzunluk sınırında kesildi.");
+      else if (m.meta && m.meta.stop_reason === "step_limit") addNote(cur, "Adım sınırına ulaşıldı.", "muted");
+      else if (m.meta && m.meta.stop_reason === "time_limit") addNote(cur, "Süre sınırına ulaşıldı.", "muted");
+      else if (m.meta && m.meta.stop_reason === "loop_limit") addNote(cur, "Aynı araç çağrısı tekrarlandığı için durduruldu.", "muted");
       if (m.meta && (m.meta.metrics || m.meta.tok_s)) renderFoot(cur, m.meta.metrics || { gen_tok_s: m.meta.tok_s });
       if (m.sources) renderSources(cur, m.sources);
       if (m.meta && m.meta.context) lastMeta = m.meta;
@@ -1003,6 +1007,8 @@ async function send(text, rewind) {
           first(); setWorking(el, null); finishThinks(el); bubble.classList.remove("cursor"); setMd(bubble, ev.content || acc); collapseCodeBlocks(bubble); renderSources(el, ev.sources);
           if (ev.metrics) renderFoot(el, ev.metrics);
           if (ev.finish_reason === "length") addNote(el, "Cevap uzunluk sınırında kesildi.");
+          else if (ev.stop_reason === "step_limit") addNote(el, "Adım sınırına ulaşıldı.", "muted");
+          else if (ev.stop_reason === "loop_limit") addNote(el, "Aynı araç çağrısı tekrarlandığı için durduruldu.", "muted");
           if (ev.context) setStats({ ctx_used: ev.context.used, ctx_total: ev.context.total });
         }
         else if (ev.type === "error") { first(); setWorking(el, null); bubble.innerHTML = errLine(ev.message); }
@@ -1092,7 +1098,7 @@ function selectModel(id, user) {
   clampCtx(); updateModelLabel(); renderThink(); renderSettings(); renderPlusMenu();
   if (m && !m.vision && state.att.images.length) { state.att.images = []; renderChips(); toast("Seçili model görsel desteklemiyor; resimler kaldırıldı."); }
   var eff = effCtx(); if (eff) setStats({ ctx_total: eff });
-  if (user) { patchConv({ model: id, num_ctx: state.numCtx || null }); if (m) api("/warmup", { method: "POST", body: JSON.stringify({ model: m.id }) }).catch(function () {}); }
+  if (user) { patchConv({ model: id, num_ctx: state.numCtx || null }); if (m) api("/warmup", { method: "POST", body: JSON.stringify({ model: m.id, num_ctx: effCtx() || null }) }).catch(function () {}); }
   renderInfo();
 }
 function effCtx() { var m = curModel(); if (!m) return 0; var v = state.numCtx || m.num_ctx_default || 0; return m.context_length ? Math.min(v, m.context_length) : v; }
