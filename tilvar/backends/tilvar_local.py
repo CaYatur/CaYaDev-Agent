@@ -115,6 +115,9 @@ class TilvarLocalBackend(ChatBackend):
                 "Tilvar modeli henüz indirilmedi. Model seçiciden veya Ayarlar > Modeller bölümünden 'Tilvar modelini indir' düğmesine tıklayın.",
                 503,
             )
+        if self._manager is not None:
+            from ..tilvar_runtime import activate_runtime
+            activate_runtime(self._manager.runtime_dir)
         d = self._model_dir().resolve()
         key = str(d)
         with _CACHE_LOCK:

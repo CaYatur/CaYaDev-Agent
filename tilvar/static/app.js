@@ -205,7 +205,7 @@ var SUGGESTIONS = [
 function col() { var c = $("#messages .col"); if (!c) { $("#messages").innerHTML = '<div class="col"></div>'; c = $("#messages .col"); } return c; }
 function showEmpty() {
   state.history = false; state.divided = false;
-  var tv = tilvarInfo(), tvHtml = (tv && (!tv.installed || tv.installing)) ? '<div class="empty-tv">' + tilvarCardHtml(true) + "</div>" : "";
+  var tv = tilvarInfo(), tvHtml = (tv && (!tv.installed || tv.installing || tv.runtime_needed)) ? '<div class="empty-tv">' + tilvarCardHtml(true) + "</div>" : "";
   var epSt = (state.models && state.models.endpoint_status) || {};
   var ollDown = epSt.ollama && epSt.ollama !== "ok" && !((state.models && state.models.models) || []).length;
   var ollHint = ollDown ? '<p class="muted" style="font-size:13px">Ollama çalışmıyor. Ollama modellerini kullanmak için Ollama\'yı başlatın veya yukarıdan Tilvar\'ı tek tıkla indirin.</p>' : "";
@@ -1076,7 +1076,7 @@ function renderPicker() {
     });
   });
   var tv = tilvarInfo(), q = pick.q.trim().toLowerCase();
-  if (tv && (!tv.installed || tv.installing) && (!q || "tilvar cayadev".indexOf(q) >= 0)) {
+  if (tv && (!tv.installed || tv.installing || tv.runtime_needed) && (!q || "tilvar cayadev".indexOf(q) >= 0)) {
     html = '<div class="pop-head">CaYaDev</div>' + tilvarCardHtml(true) + html;
   }
   pick.ids = ids;
@@ -1224,33 +1224,66 @@ function tilvarCardHtml(compact) {
   var tv = tilvarInfo();
   if (!tv) return "";
   var pct = Math.max(0, Math.min(100, +(tv.percent || 0)));
+  var modelBytes = tv.model_bytes || tv.size_bytes || 0;
+  var rtBytes = tv.runtime_bytes || 0;
+  var rtNeeded = !!tv.runtime_needed;
+  var rtInstalled = !!tv.runtime_installed;
+  var downloadTotal = (tv.installed ? 0 : modelBytes) + (rtNeeded ? rtBytes : 0);
+  var statusLabel = "Yüklü";
+  if (tv.installing) {
+    if (tv.state === "extracting") statusLabel = "Açılıyor…";
+    else if (tv.state === "verifying") statusLabel = "Doğrulanıyor…";
+    else statusLabel = tv.phase === "runtime" ? "Paketler indiriliyor…" : "Model indiriliyor…";
+  } else if (!tv.installed) {
+    statusLabel = fmtMb(downloadTotal || modelBytes);
+  } else if (rtNeeded) {
+    statusLabel = "Paket gerekli";
+  }
   var head = '<div class="tv-head"><div><strong>' + esc(tv.display_name || "Tilvar v1") + '</strong>' +
     '<span class="pill">CaYaDev · ' + esc(tv.parameter_size || "183M") + '</span></div>' +
-    '<small class="muted">' + (tv.installed ? "Yüklü" : (tv.installing ? (tv.state === "verifying" ? "Doğrulanıyor…" : "İndiriliyor…") : fmtMb(tv.size_bytes))) + '</small></div>';
+    '<small class="muted">' + esc(statusLabel) + '</small></div>';
   var body = "";
   if (tv.installing) {
-    var detail = tv.state === "verifying"
-      ? (tv.current_file ? tv.current_file + " SHA-256 doğrulanıyor…" : "SHA-256 doğrulanıyor…")
-      : (pct.toFixed(1) + "% · " + fmtMb(tv.downloaded_bytes) + " / " + fmtMb(tv.total_bytes) + (tv.current_file ? " (" + tv.current_file + ")" : ""));
+    var phaseText = tv.phase === "runtime" ? "Çalışma paketleri" : "Model";
+    var detail = "";
+    if (tv.state === "extracting") {
+      detail = phaseText + " açılıyor… (" + (tv.current_file || "") + ")";
+    } else if (tv.state === "verifying") {
+      detail = phaseText + " SHA-256 doğrulanıyor…" + (tv.current_file ? " (" + tv.current_file + ")" : "");
+    } else {
+      detail = phaseText + " · " + pct.toFixed(1) + "% · " + fmtMb(tv.downloaded_bytes) + " / " + fmtMb(tv.total_bytes) + (tv.current_file ? " (" + tv.current_file + ")" : "");
+    }
     body = '<div class="tv-bar"><div class="tv-fill" style="width:' + pct + '%"></div></div>' +
       '<div class="tv-meta"><span>' + esc(detail) + '</span>' +
       '<button type="button" class="btn small tv-cancel">İptal</button></div>';
   } else if (tv.installed) {
-    if (compact) return "";
+    if (compact && tv.runtime_ready) return "";
     var isDef = state.settings && state.settings.config && state.settings.config.default_model === "tilvar";
-    body = '<div class="desc">Yerel olarak kurulu (' + esc(fmtMb(tv.size_bytes)) + (tv.device ? ", " + esc(tv.device.toUpperCase()) : "") + '). Harici sunucu gerektirmez; sohbet, düşünme ve araç çağırma destekler.</div>' +
-      '<div class="tv-actions">' +
-      '<button type="button" class="btn small primary tv-select">Seç</button>' +
-      (isDef ? '<span class="pill">Varsayılan</span>' : '<button type="button" class="btn small tv-default">Varsayılan yap</button>') +
-      '<button type="button" class="btn small tv-reinstall">Yeniden indir / Güncelle</button>' +
-      '<button type="button" class="btn small danger tv-remove">Kaldır</button></div>';
+    if (!tv.runtime_ready && rtNeeded) {
+      body = '<div class="desc">Tilvar modeli yüklü (' + esc(fmtMb(modelBytes)) + '), çalıştırmak için çalışma paketleri (' + esc(fmtMb(rtBytes)) + ') indirilecek.</div>' +
+        '<div class="tv-actions">' +
+        '<button type="button" class="btn small primary tv-install">Çalışma paketlerini indir</button>' +
+        '<button type="button" class="btn small danger tv-remove">Kaldır</button></div>';
+    } else {
+      body = '<div class="desc">Yerel olarak kurulu (' + esc(fmtMb(modelBytes)) + (tv.device ? ", " + esc(tv.device.toUpperCase()) : "") + '). Harici sunucu gerektirmez; sohbet, düşünme ve araç çağırma destekler.</div>' +
+        '<div class="tv-actions">' +
+        '<button type="button" class="btn small primary tv-select">Seç</button>' +
+        (isDef ? '<span class="pill">Varsayılan</span>' : '<button type="button" class="btn small tv-default">Varsayılan yap</button>') +
+        '<button type="button" class="btn small tv-reinstall">Yeniden indir / Güncelle</button>' +
+        '<button type="button" class="btn small danger tv-remove">Kaldır</button>' +
+        (rtInstalled ? '<button type="button" class="btn small danger tv-remove-all">Model + paketleri kaldır</button>' : '') + '</div>';
+    }
   } else {
-    body = '<div class="desc">CaYaDev\'in sıfırdan eğittiği yerel Türkçe/İngilizce dil modeli (' + esc(fmtMb(tv.size_bytes)) + '). Tek tıkla indirilir, SHA-256 ile doğrulanır ve otomatik kurulur.</div>' +
-      '<div class="tv-actions"><button type="button" class="btn small primary tv-install">Tilvar modelini indir</button></div>';
+    var sizeDesc = rtNeeded && rtBytes > 0
+      ? "Model ~" + fmtMb(modelBytes) + " + çalışma paketleri ~" + fmtMb(rtBytes)
+      : fmtMb(modelBytes);
+    body = '<div class="desc">CaYaDev\'in sıfırdan eğittiği yerel Türkçe/İngilizce dil modeli (' + esc(sizeDesc) + '). Tek tıkla indirilir, SHA-256 ile doğrulanır ve otomatik kurulur.</div>' +
+      '<div class="tv-actions"><button type="button" class="btn small primary tv-install">Tilvar modelini indir</button>' +
+      (!compact && rtInstalled ? '<button type="button" class="btn small danger tv-remove-rt">Çalışma paketlerini kaldır</button>' : '') + '</div>';
   }
   var warn = !tv.runtime_ready && tv.runtime_hint ? '<div class="tv-err">' + esc(tv.runtime_hint) + '</div>' : "";
   var err = tv.error ? '<div class="tv-err">' + esc(tv.error) + '</div>' : "";
-  var cancelled = !tv.installing && !tv.installed && tv.state === "cancelled"
+  var cancelled = !tv.installing && (!tv.installed || rtNeeded) && tv.state === "cancelled"
     ? '<div class="muted" style="font-size:12px;margin-top:6px">İndirme iptal edildi. Tekrar tıklayınca kaldığı yerden devam eder.</div>' : "";
   return '<div class="tv-card' + (compact ? " compact" : "") + '">' + head + body + warn + err + cancelled + '</div>';
 }
@@ -1259,7 +1292,9 @@ function wireTilvarCard(root) {
   root.querySelectorAll(".tv-install").forEach(function (b) { b.onclick = function (ev) { ev.stopPropagation(); startTilvarInstall(false); }; });
   root.querySelectorAll(".tv-reinstall").forEach(function (b) { b.onclick = function (ev) { ev.stopPropagation(); startTilvarInstall(true); }; });
   root.querySelectorAll(".tv-cancel").forEach(function (b) { b.onclick = function (ev) { ev.stopPropagation(); cancelTilvarInstall(); }; });
-  root.querySelectorAll(".tv-remove").forEach(function (b) { b.onclick = function (ev) { ev.stopPropagation(); removeTilvarModel(); }; });
+  root.querySelectorAll(".tv-remove").forEach(function (b) { b.onclick = function (ev) { ev.stopPropagation(); removeTilvarModel(false); }; });
+  root.querySelectorAll(".tv-remove-all").forEach(function (b) { b.onclick = function (ev) { ev.stopPropagation(); removeTilvarModel(true); }; });
+  root.querySelectorAll(".tv-remove-rt").forEach(function (b) { b.onclick = function (ev) { ev.stopPropagation(); removeTilvarRuntime(); }; });
   root.querySelectorAll(".tv-default").forEach(function (b) { b.onclick = function (ev) { ev.stopPropagation(); setTilvarDefault(); }; });
   root.querySelectorAll(".tv-select").forEach(function (b) { b.onclick = function (ev) { ev.stopPropagation(); selectModel("tilvar", true); closePops(); toast("Model: Tilvar v1"); }; });
 }
@@ -1279,7 +1314,7 @@ function ensureTilvarPoll() {
         if (state.models) state.models.tilvar = st;
         if (!st.installing) {
           clearInterval(tilvarPollTimer); tilvarPollTimer = null;
-          if (st.installed) {
+          if (st.installed && st.runtime_ready) {
             toast("Tilvar indirildi ve kullanıma hazır!");
             await loadModels(true);
             selectModel("tilvar", true);
@@ -1313,11 +1348,21 @@ async function cancelTilvarInstall() {
     refreshTilvarViews();
   } catch (e) { toast(e.message); }
 }
-async function removeTilvarModel() {
+async function removeTilvarModel(includeRuntime) {
   try {
-    var st = await api("/tilvar", { method: "DELETE" });
+    var url = "/tilvar" + (includeRuntime ? "?remove_runtime=true" : "");
+    var st = await api(url, { method: "DELETE" });
     if (state.models) state.models.tilvar = st;
-    toast("Tilvar kaldırıldı");
+    toast(includeRuntime ? "Tilvar ve çalışma paketleri kaldırıldı" : "Tilvar kaldırıldı");
+    await loadModels(true);
+    refreshTilvarViews();
+  } catch (e) { toast(e.message); }
+}
+async function removeTilvarRuntime() {
+  try {
+    var st = await api("/tilvar/runtime", { method: "DELETE" });
+    if (state.models) state.models.tilvar = st;
+    toast("Tilvar çalışma paketleri kaldırıldı");
     await loadModels(true);
     refreshTilvarViews();
   } catch (e) { toast(e.message); }

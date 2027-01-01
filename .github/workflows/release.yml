@@ -59,6 +59,24 @@ jobs:
           python -c "import sys; sys.path.insert(0, '.'); from desktop.launcher import ensure_config, app_home; print(ensure_config(app_home()))"
           Get-Content "$env:CAYADEV_HOME\config.yaml" | Select-String "data_dir|port"
 
+      - name: Paketlenmiş exe Tilvar çalışma zamanı ve çıkarım testi
+        shell: pwsh
+        run: |
+          $smokeHome = "$env:RUNNER_TEMP\cayadev-tilvar-smoke"
+          $report = "$env:RUNNER_TEMP\tilvar-smoke-report.json"
+          $env:CAYADEV_HOME = $smokeHome
+          $proc = Start-Process -FilePath "dist\CaYaDev Agent\CaYaDev Agent.exe" -ArgumentList @("--smoke-tilvar", "--smoke-report", $report) -Wait -PassThru
+          if (Test-Path $report) {
+            Write-Host "=== Tilvar Smoke Report ==="
+            Get-Content $report -Raw
+          } else {
+            Write-Host "Rapor dosyası oluşmadı!"
+            if (Test-Path "$smokeHome\logs\desktop.log") { Get-Content "$smokeHome\logs\desktop.log" -Tail 100 }
+          }
+          if ($proc.ExitCode -ne 0) {
+            throw "Paketlenmiş exe Tilvar smoke testi başarısız (ExitCode=$($proc.ExitCode))"
+          }
+
       - name: Inno Setup kur
         shell: pwsh
         run: |

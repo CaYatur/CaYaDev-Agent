@@ -56,6 +56,12 @@ def _import_runtime():
         from safetensors.torch import load_file
         from tokenizers import Tokenizer
     except ImportError as e:
+        from .tilvar_runtime import is_frozen
+        if is_frozen():
+            raise RuntimeError(
+                "Tilvar çalışma paketleri henüz indirilmedi. "
+                "Ayarlar > Modeller bölümünden 'Çalışma paketlerini indir' düğmesine tıklayın."
+            ) from e
         raise RuntimeError(
             "Tilvar'ı yerel çalıştırmak için 'torch', 'safetensors' ve 'tokenizers' paketleri gerekli. "
             'Kurmak için: pip install torch safetensors "tokenizers>=0.20,<1.0"'

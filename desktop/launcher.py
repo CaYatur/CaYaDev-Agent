@@ -283,9 +283,128 @@ def _logo_svg() -> str:
     return ""
 
 
+
+def _run_smoke_tilvar(home: Path, args: list[str]) -> int:
+    """Paketlenmiş .exe içinde Tilvar çalışma paketleri + model indirme ve çıkarım doğrulaması."""
+    import asyncio
+    import traceback
+
+    report_path = None
+    if "--smoke-report" in args:
+        idx = args.index("--smoke-report")
+        if idx + 1 < len(args):
+            report_path = Path(args[idx + 1])
+    skip_model = "--smoke-runtime-only" in args
+    result: dict = {
+        "ok": False,
+        "frozen": FROZEN,
+        "python": sys.version,
+        "home": str(home),
+    }
+    try:
+        from tilvar.tilvar_manager import TilvarManager
+        from tilvar.tilvar_runtime import current_runtime_tag, activate_runtime
+
+        result["tag"] = list(current_runtime_tag())
+        data_dir = home / "data"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        mgr = TilvarManager(data_dir)
+        result["initial_status"] = mgr.status()
+
+        async def _do():
+            if skip_model:
+                # Yalnızca çalışma paketlerini indir ve aç
+                mgr._cancel = asyncio.Event()
+                await mgr._run_install(force=False, install_runtime=True, install_model=False)
+                return mgr.status()
+            mgr.start_install(force=False)
+            return await mgr.wait_install()
+
+        t0 = time.time()
+        final_st = asyncio.run(_do())
+        result["install_seconds"] = round(time.time() - t0, 2)
+        result["final_status"] = final_st
+        if final_st.get("error"):
+            raise RuntimeError(f"Kurulum hatası: {final_st['error']}")
+
+        activate_runtime(mgr.runtime_dir)
+        import torch
+        import safetensors
+        import tokenizers
+
+        result["versions"] = {
+            "torch": getattr(torch, "__version__", "?"),
+            "safetensors": getattr(safetensors, "__version__", "?"),
+            "tokenizers": getattr(tokenizers, "__version__", "?"),
+        }
+        result["cuda"] = bool(torch.cuda.is_available())
+        # Basit tensör doğrulaması
+        x = torch.tensor([1.0, 2.0, 3.0])
+        result["tensor_sum"] = float(x.sum().item())
+
+        if not skip_model:
+            from tilvar.backends.tilvar_local import TilvarLocalBackend
+            from tilvar.config import EndpointConfig
+
+            ep = EndpointConfig(id="tilvar-local", type="tilvar_local", base_url="", auto_discover=True, num_ctx=2048)
+            backend = TilvarLocalBackend(ep, manager=mgr)
+            t1 = time.time()
+            _, _, _, dev = backend._get_loaded()
+            result["load_seconds"] = round(time.time() - t1, 2)
+            result["device"] = dev
+
+            async def _gen():
+                parts = []
+                toks = 0
+                t2 = time.time()
+                async for ch in backend.stream_chat(
+                    "tilvar",
+                    [{"role": "user", "content": "Merhaba, sen kimsin?"}],
+                    None,
+                    {"max_tokens": 32, "temperature": 0.0},
+                ):
+                    if ch.text:
+                        parts.append(ch.text)
+                    if isinstance(ch.usage, dict) and ch.usage.get("completion_tokens"):
+                        toks = int(ch.usage["completion_tokens"])
+                gen_s = max(time.time() - t2, 1e-6)
+                return "".join(parts).strip(), toks, gen_s
+
+            text, toks, gen_s = asyncio.run(_gen())
+            result["generation"] = {
+                "tokens": toks,
+                "seconds": round(gen_s, 3),
+                "tok_per_s": round(toks / gen_s, 1) if toks else 0.0,
+                "text": text,
+            }
+            if not text:
+                raise RuntimeError("Tilvar boş metin üretti")
+
+        result["ok"] = True
+        log.info("Tilvar smoke testi BAŞARILI: %s", json.dumps(result, ensure_ascii=False))
+    except Exception as e:
+        result["error"] = str(e)
+        result["traceback"] = traceback.format_exc()
+        log.exception("Tilvar smoke testi BAŞARISIZ")
+    finally:
+        payload = json.dumps(result, indent=2, ensure_ascii=False)
+        if report_path is not None:
+            report_path.parent.mkdir(parents=True, exist_ok=True)
+            report_path.write_text(payload, encoding="utf-8")
+        try:
+            print(payload)
+        except Exception:
+            pass
+    return 0 if result["ok"] else 1
+
+
 def main() -> int:
+    import multiprocessing
+    multiprocessing.freeze_support()
     home = app_home()
     _setup_logging(home)
+    if "--smoke-tilvar" in sys.argv:
+        return _run_smoke_tilvar(home, sys.argv[1:])
     log.info("---- %s başlıyor (frozen=%s, home=%s)", APP_NAME, FROZEN, home)
 
     if not acquire_single_instance():

@@ -1,15 +1,12 @@
 ## CaYaDev Agent {{VERSION}}
 
-Ollama ile çalışan, araçlarını kendi çalıştıran yerel yapay zekâ ajanı. Artık Windows masaüstü uygulaması olarak da kurulabiliyor.
+Yerel yapay zekâ ajanı. Artık CaYaDev'in kendi dil modeli **Tilvar** tek tıkla indirilebiliyor ve harici sunucu gerektirmeden doğrudan uygulamanın içinde çalışıyor; Ollama modelleri de aynı şekilde desteklenmeye devam ediyor.
 
 ### Öne çıkanlar
-- Windows masaüstü uygulaması: kendi penceresinde açılır, sunucuyu kendisi başlatır ve kapatır.
-- Yeni araçlar: `view_image` (resmi görme), `download_file` (her türden dosya indirme), `run_command` (proje klasöründe komut çalıştırma; her komut için onay kartı, sohbet başına "Komutlar" ayarı).
-- Yeni kaynaklar görünümü: kapalı tek satır, açınca kullanılan kaynaklar ve "Diğer sonuçlar".
-- Araç çağrıları arasındaki ara cevap metinleri korunur; Durdur ile kesilen cevap o ana kadarki işleriyle "Durduruldu" etiketiyle kalır.
-- `run_command` komutları proje klasöründe çalışır, onay kartında "Klasör: ..." görünür.
-- Görseller kaldırılmaz (yüklenemezse yedek kutu), bağlam sıkıştırma notu, takılma ve boşta kalma işleme iyileştirmeleri.
-- Botlar, görevler paneli, mesaj düzenleme, arka planda devam eden cevaplar.
+- **Tilvar artık aktif:** Model seçicide, açılış ekranında ve Ayarlar > Modeller'de tek tıkla **"Tilvar modelini indir"** kartı. İndirme düğmesi modeli ve gerekli çalışma paketlerini (CPU PyTorch, safetensors, tokenizers) uygulama veri klasörüne otomatik indirir, SHA-256 ile doğrular ve kurar — Ollama veya terminal komutu gerekmez. İşlemcide yüksek hızda (test makinesinde ~100 token/sn) çalışır, hesap makinesi gibi araçları kendisi çağırabilir.
+- **İşin sessizce yarıda kalması düzeltildi:** Model boş döndüğünde veya uzunluk sınırına takıldığında uygulama otomatik olarak devam ister; hâlâ boş kalırsa durma nedenini (uzunluk, adım, döngü veya süre sınırı) Türkçe ve kalıcı not olarak gösterir. Adım sınırına ulaşıldığında uyarı verir.
+- **Büyük bağlamda ~25 sn yeniden yükleme giderildi:** Önceden yükleme (`warm_up`) artık `num_ctx` değerini gönderiyor; model aynı bağlam ayarıyla zaten bellekteyse her turda baştan yüklenmiyor.
+- **Gerçek bağlam sıkıştırması:** Bağlam göstergesi ve otomatik sıkıştırma artık tahmin yerine gerçek token sayılarını kullanıyor.
 
 ### İndirme
 - **CaYaDev-Agent-Setup-{{VERSION}}.exe**: Windows kurulum dosyası (yönetici izni gerekmez, kullanıcıya kurulur).
@@ -17,14 +14,14 @@ Ollama ile çalışan, araçlarını kendi çalıştıran yerel yapay zekâ ajan
 
 ### Gereksinimler
 - Windows 10/11 (64 bit), Microsoft Edge WebView2 Runtime (Windows 11'de hazır gelir)
-- [Ollama](https://ollama.com/download) ve en az bir model (ör. `ollama pull qwen3.5:4b`)
+- Yerel **Tilvar** için ek kurulum gerekmez (uygulama içinden tek tıkla indirilir); diğer modeller için isteğe bağlı olarak [Ollama](https://ollama.com/download)
 
 ### Notlar
 - Kurulum dosyası dijital olarak imzalı değildir. Windows SmartScreen "Windows bilgisayarınızı korudu" uyarısı gösterebilir: **Ek bilgi > Yine de çalıştır**.
-- Veriler ve ayarlar: `%LOCALAPPDATA%\CaYaDev Agent` (kaldırınca silinmez).
+- Veriler, ayarlar ve indirilen Tilvar dosyaları: `%LOCALAPPDATA%\CaYaDev Agent` (kaldırınca silinmez).
 - Uygulama varsayılan olarak `127.0.0.1:8810` adresinde çalışır; port doluysa boş bir port seçer.
 
 ![CaYaDev Agent](https://raw.githubusercontent.com/CaYatur/CaYaDev-Agent/main/docs/screenshots/01-start.png)
 
 ---
-**English:** Local AI agent for Ollama with server-side tools (web search, URL reader, files, MCP), bots and an OpenAI-compatible API. Download the Setup .exe (per-user, no admin) or the portable zip. Requires Ollama. The installer is unsigned, so SmartScreen may warn: More info > Run anyway.
+**English:** Local AI agent with server-side tools (web search, URL reader, files, MCP), bots and an OpenAI-compatible API. v{{VERSION}} activates the built-in **Tilvar** model with one-click automatic download of both the model and its CPU runtime packages (no Ollama or terminal needed), fixes silent mid-task stalls with automatic continuation and clear stop reasons, eliminates the ~25 s large-context reload on each turn by passing `num_ctx` during warm-up, and switches context compaction to real token counts. Download the Setup .exe (per-user, no admin) or the portable zip. The installer is unsigned, so SmartScreen may warn: More info > Run anyway.
