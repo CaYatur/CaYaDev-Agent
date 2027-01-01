@@ -147,3 +147,10 @@ async def test_ollama_warmup_sends_num_ctx_and_skips_if_already_loaded(monkeypat
     be2 = _ollama_with_transport(monkeypatch, handler_loaded)
     assert await be2.warm_up("qwen4", num_ctx=65536) is True
     assert seen == []  # already resident at 65536 -> no reload call!
+
+
+async def test_tilvar_local_warm_up_accepts_num_ctx(tmp_path):
+    """Registry.warm_up her arka uca num_ctx geçirir; Tilvar yerel arka ucu da bunu kabul etmeli."""
+    import inspect
+    from tilvar.backends.tilvar_local import TilvarLocalBackend
+    assert "num_ctx" in inspect.signature(TilvarLocalBackend.warm_up).parameters
