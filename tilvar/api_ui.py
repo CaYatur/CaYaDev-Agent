@@ -163,9 +163,22 @@ async def tilvar_cancel(request: Request):
 
 
 @router.delete("/tilvar")
-async def tilvar_remove(request: Request):
+async def tilvar_remove(request: Request, remove_runtime: bool = False):
     st = request.app.state.tilvar
-    return await st.tilvar_manager.remove()
+    if not remove_runtime:
+        try:
+            body = await request.json()
+            if isinstance(body, dict) and body.get("remove_runtime"):
+                remove_runtime = True
+        except Exception:
+            pass
+    return await st.tilvar_manager.remove(remove_runtime_dir=remove_runtime)
+
+
+@router.delete("/tilvar/runtime")
+async def tilvar_remove_runtime(request: Request):
+    st = request.app.state.tilvar
+    return await st.tilvar_manager.remove_runtime_only()
 
 
 @router.post("/tilvar/default")
