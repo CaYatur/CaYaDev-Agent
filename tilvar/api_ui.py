@@ -135,7 +135,7 @@ async def warmup(request: Request):
         return {"ok": True}
     if ep is None or ep.type != "ollama" or not ep.warmup_on_select:
         return {"ok": False, "skipped": True}
-    asyncio.create_task(st.models.warm_up(m))
+    asyncio.create_task(st.models.warm_up(m, num_ctx=_norm_num_ctx(body.get("num_ctx"))))
     return {"ok": True}
 
 
@@ -677,6 +677,10 @@ async def _chat(request: Request, body: dict):
                                 meta["context"] = ev["context"]
                             if ev.get("metrics"):
                                 meta["metrics"] = ev["metrics"]
+                            if ev.get("finish_reason") == "length":
+                                meta["finish_reason"] = "length"
+                            if ev.get("stop_reason"):
+                                meta["stop_reason"] = ev["stop_reason"]
                         st.db.add_message(cid, m, sources=ev["sources"] if last else None, meta=meta or None)
                     saved_final = True
                     yield sse({k: v for k, v in ev.items() if k != "new_messages"})

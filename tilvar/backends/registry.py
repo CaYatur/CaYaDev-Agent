@@ -126,13 +126,17 @@ class ModelRegistry:
             return m.vision
         return "vision" in (await self.model_info(m))["capabilities"]
 
-    async def warm_up(self, m: ResolvedModel) -> bool:
+    async def warm_up(self, m: ResolvedModel, num_ctx: int | None = None) -> bool:
         ep = self.config.endpoint(m.endpoint_id)
         if ep is None and m.endpoint_id == _BUILTIN_TILVAR_EP.id and self._tilvar_manager is not None:
             ep = _BUILTIN_TILVAR_EP
         if ep is None:
             return False
-        return await self.backend_for(ep.id).warm_up(m.backend_model)
+        info = await self.model_info(m)
+        want = int(num_ctx or m.options.get("num_ctx") or ep.num_ctx or 8192)
+        mx = info.get("context_length")
+        ctx = min(want, mx) if mx else want
+        return await self.backend_for(ep.id).warm_up(m.backend_model, num_ctx=ctx)
 
     def endpoint_status(self) -> dict[str, str]:
         return dict(self._status)

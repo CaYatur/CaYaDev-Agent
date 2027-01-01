@@ -45,7 +45,7 @@ class ChatBackend(ABC):
         """{"capabilities": [...], "context_length": int | None}"""
         return {"capabilities": await self.capabilities(model), "context_length": None}
 
-    async def warm_up(self, model: str) -> bool:
+    async def warm_up(self, model: str, num_ctx: int | None = None) -> bool:
         """Load the model into memory without generating. Returns True on success."""
         return False
 

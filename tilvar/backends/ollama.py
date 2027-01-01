@@ -196,12 +196,21 @@ class OllamaBackend(ChatBackend):
     async def capabilities(self, model: str) -> list[str]:
         return (await self.model_info(model))["capabilities"]
 
-    async def warm_up(self, model: str) -> bool:
-        """An /api/chat call with no messages loads the model and applies keep_alive, without generating."""
+    async def warm_up(self, model: str, num_ctx: int | None = None) -> bool:
+        """An /api/chat call with no messages loads the model and applies keep_alive + num_ctx, without generating."""
+        ctx = int(num_ctx or self.endpoint.num_ctx or 0) or None
         try:
+            if await self.is_loaded(model, ctx):
+                return True
+        except Exception:
+            pass
+        try:
+            payload: dict[str, Any] = {"model": model, "messages": [], "stream": False,
+                                       "keep_alive": self.endpoint.keep_alive}
+            if ctx:
+                payload["options"] = {"num_ctx": ctx}
             async with self._client(self.endpoint.first_token_timeout) as c:
-                r = await c.post("/api/chat", json={"model": model, "messages": [], "stream": False,
-                                                    "keep_alive": self.endpoint.keep_alive})
+                r = await c.post("/api/chat", json=payload)
                 return r.status_code < 400
         except Exception as e:
             log.warning("Model ısıtılamadı (%s): %s", model, e)

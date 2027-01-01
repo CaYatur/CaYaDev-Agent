@@ -150,7 +150,7 @@ class TilvarLocalBackend(ChatBackend):
             "parameter_size": MODEL_PARAMETER_SIZE,
         }
 
-    async def warm_up(self, model: str) -> bool:
+    async def warm_up(self, model: str, num_ctx: int | None = None) -> bool:
         if not self._is_installed():
             return False
         try:
