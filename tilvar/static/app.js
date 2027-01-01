@@ -205,10 +205,15 @@ var SUGGESTIONS = [
 function col() { var c = $("#messages .col"); if (!c) { $("#messages").innerHTML = '<div class="col"></div>'; c = $("#messages .col"); } return c; }
 function showEmpty() {
   state.history = false; state.divided = false;
+  var tv = tilvarInfo(), tvHtml = (tv && (!tv.installed || tv.installing)) ? '<div class="empty-tv">' + tilvarCardHtml(true) + "</div>" : "";
+  var epSt = (state.models && state.models.endpoint_status) || {};
+  var ollDown = epSt.ollama && epSt.ollama !== "ok" && !((state.models && state.models.models) || []).length;
+  var ollHint = ollDown ? '<p class="muted" style="font-size:13px">Ollama çalışmıyor. Ollama modellerini kullanmak için Ollama\'yı başlatın veya yukarıdan Tilvar\'ı tek tıkla indirin.</p>' : "";
   $("#messages").innerHTML = '<div class="empty"><img class="empty-logo" src="/static/cayadev-logo.svg" alt="CaYaDev"><h1>' + esc(state.app.name) + "</h1><p>" + esc(state.app.tagline || "") + "</p><p>" +
-    'Genel sorular, yazı, kod ve dosya analizi için yardımcı olur; web araması, sayfa okuma, hesaplama ve tarih-saat araçlarını sunucuda kendisi çalıştırır.</p><div class="suggest">' +
+    'Genel sorular, yazı, kod ve dosya analizi için yardımcı olur; web araması, sayfa okuma, hesaplama ve tarih-saat araçlarını sunucuda kendisi çalıştırır.</p>' + tvHtml + ollHint + '<div class="suggest">' +
     SUGGESTIONS.map(function (s, i) { return '<button class="sg" data-i="' + i + '">' + ico(s.icon) + "<div><b>" + esc(s.t) + "</b><span>" + esc(s.d) + "</span></div></button>"; }).join("") + "</div></div>";
-  $$(".sg").forEach(function (b) { b.onclick = function () { send(SUGGESTIONS[+b.dataset.i].d); }; });
+  $(".sg").forEach(function (b) { b.onclick = function () { send(SUGGESTIONS[+b.dataset.i].d); }; });
+  wireTilvarCard($("#messages"));
 }
 // ---------- stick-to-bottom scrolling ----------
 // follow is disabled by real user intent (wheel up, touch drag, keys, scrollbar drag) and
@@ -1064,9 +1069,14 @@ function renderPicker() {
         '<span class="mck">' + (m.id === cur ? ico("check") : "") + "</span></button>";
     });
   });
+  var tv = tilvarInfo(), q = pick.q.trim().toLowerCase();
+  if (tv && (!tv.installed || tv.installing) && (!q || "tilvar cayadev".indexOf(q) >= 0)) {
+    html = '<div class="pop-head">CaYaDev</div>' + tilvarCardHtml(true) + html;
+  }
   pick.ids = ids;
   $("#modelList").innerHTML = html || '<div class="pop-empty">Model bulunamadı.</div>';
-  $$("#modelList .mrow").forEach(function (b) {
+  wireTilvarCard($("#modelList"));
+  $("#modelList .mrow").forEach(function (b) {
     b.onclick = function () { selectModel(b.dataset.id, true); closePops(); };
     b.onmouseenter = function () { pick.idx = +b.dataset.i; $$("#modelList .mrow").forEach(function (x) { x.classList.toggle("hi", x === b); }); };
   });
@@ -1199,6 +1209,122 @@ function setCtx(v) {
   var m = curModel(); if (m && m.context_length) v = Math.min(v, m.context_length);
   state.numCtx = v; setStats({ ctx_total: v }); renderSettings(); patchConv({ num_ctx: v });
 }
+
+// ---------- CaYaDev Tilvar otomatik indirme ve yönetim ----------
+var tilvarPollTimer = null;
+function tilvarInfo() { return (state.models && state.models.tilvar) || null; }
+function fmtMb(bytes) { return ((bytes || 0) / (1024 * 1024)).toFixed(1) + " MB"; }
+function tilvarCardHtml(compact) {
+  var tv = tilvarInfo();
+  if (!tv) return "";
+  var pct = Math.max(0, Math.min(100, +(tv.percent || 0)));
+  var head = '<div class="tv-head"><div><strong>' + esc(tv.display_name || "Tilvar v1") + '</strong>' +
+    '<span class="pill">CaYaDev · ' + esc(tv.parameter_size || "183M") + '</span></div>' +
+    '<small class="muted">' + (tv.installed ? "Yüklü" : (tv.installing ? (tv.state === "verifying" ? "Doğrulanıyor…" : "İndiriliyor…") : fmtMb(tv.size_bytes))) + '</small></div>';
+  var body = "";
+  if (tv.installing) {
+    var detail = tv.state === "verifying"
+      ? (tv.current_file ? tv.current_file + " SHA-256 doğrulanıyor…" : "SHA-256 doğrulanıyor…")
+      : (pct.toFixed(1) + "% · " + fmtMb(tv.downloaded_bytes) + " / " + fmtMb(tv.total_bytes) + (tv.current_file ? " (" + tv.current_file + ")" : ""));
+    body = '<div class="tv-bar"><div class="tv-fill" style="width:' + pct + '%"></div></div>' +
+      '<div class="tv-meta"><span>' + esc(detail) + '</span>' +
+      '<button type="button" class="btn small tv-cancel">İptal</button></div>';
+  } else if (tv.installed) {
+    if (compact) return "";
+    var isDef = state.settings && state.settings.config && state.settings.config.default_model === "tilvar";
+    body = '<div class="desc">Yerel olarak kurulu (' + esc(fmtMb(tv.size_bytes)) + (tv.device ? ", " + esc(tv.device.toUpperCase()) : "") + '). Harici sunucu gerektirmez; sohbet, düşünme ve araç çağırma destekler.</div>' +
+      '<div class="tv-actions">' +
+      '<button type="button" class="btn small primary tv-select">Seç</button>' +
+      (isDef ? '<span class="pill">Varsayılan</span>' : '<button type="button" class="btn small tv-default">Varsayılan yap</button>') +
+      '<button type="button" class="btn small tv-reinstall">Yeniden indir / Güncelle</button>' +
+      '<button type="button" class="btn small danger tv-remove">Kaldır</button></div>';
+  } else {
+    body = '<div class="desc">CaYaDev\'in sıfırdan eğittiği yerel Türkçe/İngilizce dil modeli (' + esc(fmtMb(tv.size_bytes)) + '). Tek tıkla indirilir, SHA-256 ile doğrulanır ve otomatik kurulur.</div>' +
+      '<div class="tv-actions"><button type="button" class="btn small primary tv-install">Tilvar modelini indir</button></div>';
+  }
+  var warn = !tv.runtime_ready && tv.runtime_hint ? '<div class="tv-err">' + esc(tv.runtime_hint) + '</div>' : "";
+  var err = tv.error ? '<div class="tv-err">' + esc(tv.error) + '</div>' : "";
+  var cancelled = !tv.installing && !tv.installed && tv.state === "cancelled"
+    ? '<div class="muted" style="font-size:12px;margin-top:6px">İndirme iptal edildi. Tekrar tıklayınca kaldığı yerden devam eder.</div>' : "";
+  return '<div class="tv-card' + (compact ? " compact" : "") + '">' + head + body + warn + err + cancelled + '</div>';
+}
+function wireTilvarCard(root) {
+  if (!root) return;
+  root.querySelectorAll(".tv-install").forEach(function (b) { b.onclick = function (ev) { ev.stopPropagation(); startTilvarInstall(false); }; });
+  root.querySelectorAll(".tv-reinstall").forEach(function (b) { b.onclick = function (ev) { ev.stopPropagation(); startTilvarInstall(true); }; });
+  root.querySelectorAll(".tv-cancel").forEach(function (b) { b.onclick = function (ev) { ev.stopPropagation(); cancelTilvarInstall(); }; });
+  root.querySelectorAll(".tv-remove").forEach(function (b) { b.onclick = function (ev) { ev.stopPropagation(); removeTilvarModel(); }; });
+  root.querySelectorAll(".tv-default").forEach(function (b) { b.onclick = function (ev) { ev.stopPropagation(); setTilvarDefault(); }; });
+  root.querySelectorAll(".tv-select").forEach(function (b) { b.onclick = function (ev) { ev.stopPropagation(); selectModel("tilvar", true); closePops(); toast("Model: Tilvar v1"); }; });
+}
+function refreshTilvarViews() {
+  if (!$("#modelPop").classList.contains("hidden")) renderPicker();
+  if (!$("#settings").classList.contains("hidden")) renderModelsTab();
+  if ($("#messages .empty")) showEmpty();
+  if (!$("#info").classList.contains("hidden") && infoTab === "modeller") renderInfo();
+}
+function ensureTilvarPoll() {
+  var tv = tilvarInfo();
+  if (tv && tv.installing) {
+    if (tilvarPollTimer) return;
+    tilvarPollTimer = setInterval(async function () {
+      try {
+        var st = await api("/tilvar/status");
+        if (state.models) state.models.tilvar = st;
+        if (!st.installing) {
+          clearInterval(tilvarPollTimer); tilvarPollTimer = null;
+          if (st.installed) {
+            toast("Tilvar indirildi ve kullanıma hazır!");
+            await loadModels(true);
+            selectModel("tilvar", true);
+          } else if (st.error) {
+            toast("Tilvar indirme hatası: " + st.error);
+          }
+          refreshTilvarViews();
+          return;
+        }
+        refreshTilvarViews();
+      } catch (e) { clearInterval(tilvarPollTimer); tilvarPollTimer = null; }
+    }, 500);
+  } else if (tilvarPollTimer) {
+    clearInterval(tilvarPollTimer); tilvarPollTimer = null;
+  }
+}
+async function startTilvarInstall(force) {
+  try {
+    var st = await api("/tilvar/install", { method: "POST", body: JSON.stringify({ force: !!force }) });
+    if (state.models) state.models.tilvar = st;
+    toast(force ? "Tilvar yeniden indiriliyor…" : "Tilvar indiriliyor…");
+    refreshTilvarViews();
+    ensureTilvarPoll();
+  } catch (e) { toast(e.message); }
+}
+async function cancelTilvarInstall() {
+  try {
+    var st = await api("/tilvar/cancel", { method: "POST" });
+    if (state.models) state.models.tilvar = st;
+    toast("İndirme iptal edildi");
+    refreshTilvarViews();
+  } catch (e) { toast(e.message); }
+}
+async function removeTilvarModel() {
+  try {
+    var st = await api("/tilvar", { method: "DELETE" });
+    if (state.models) state.models.tilvar = st;
+    toast("Tilvar kaldırıldı");
+    await loadModels(true);
+    refreshTilvarViews();
+  } catch (e) { toast(e.message); }
+}
+async function setTilvarDefault() {
+  try {
+    await api("/tilvar/default", { method: "POST" });
+    toast("Tilvar varsayılan model yapıldı");
+    await refreshSettings();
+    await loadModels(true);
+  } catch (e) { toast(e.message); }
+}
+
 async function loadModels(refresh) {
   try {
     var d = await api("/models" + (refresh ? "?refresh=true" : "")); state.models = d; state.modelsErr = null;
@@ -1208,6 +1334,8 @@ async function loadModels(refresh) {
     $("#status").textContent = bad.length ? "Ulaşılamayan uç nokta: " + bad.join(", ") : "";
   } catch (e) { state.modelsErr = e.message; if (!state.models) state.models = { models: [], endpoint_status: {} }; toast(e.message); }
   updateModelLabel(); renderThink(); renderSettings(); renderPlusMenu(); renderInfo();
+  if ($("#messages .empty")) showEmpty();
+  ensureTilvarPoll();
   var eff = effCtx(); if (eff && !state.stats) setStats({ ctx_total: eff });
 }
 function onModelChanged(warm) { renderThink(); renderSettings(); renderPlusMenu(); }
@@ -1332,7 +1460,9 @@ async function renderInfo() {
     } else if (infoTab === "araclar") {
       body.innerHTML = s.tools.map(function (t) { return row(toolIco(t.name), t.name, t.sensitive ? "Kişisel veri, sadece yerel" : t.description.slice(0, 60), t.enabled ? "on" : "off"); }).join("") || '<div class="muted">Araç yok.</div>';
     } else {
-      body.innerHTML = (m.models || []).map(function (x) { return row("cpu", x.display_name || x.id, x.endpoint + (x.discovered ? " (otomatik)" : "") + (x.context_length ? " · " + fmtK(x.context_length) : ""), x.id === cur ? "on" : ""); }).join("") || '<div class="muted">Model yok.</div>';
+      var tv = tilvarInfo(), tvBlock = (tv && (!tv.installed || tv.installing)) ? tilvarCardHtml(true) : "";
+      body.innerHTML = tvBlock + ((m.models || []).map(function (x) { return row("cpu", x.display_name || x.id, x.endpoint + (x.discovered ? " (otomatik)" : "") + (x.context_length ? " · " + fmtK(x.context_length) : ""), x.id === cur ? "on" : ""); }).join("") || (tvBlock ? "" : '<div class="muted">Model yok.</div>'));
+      wireTilvarCard(body);
     }
   } catch (e) { body.innerHTML = '<div class="muted">' + esc(e.message) + "</div>"; }
 }
@@ -1365,7 +1495,7 @@ async function refreshSettings() { state.settings = await api("/settings"); rend
 function renderModelsTab() {
   var c = state.settings.config, ad = state.settings.adapters;
   var epCard = function (e) {
-    return '<div class="card ep"><div class="row">' + field("Kimlik", "id", e.id) + selectField("Tür", "type", ["ollama", "openai", "tilvar", "mock"], e.type) + field("Adres (base URL)", "base_url", e.base_url, "", "grow") + field("API anahtarı (opsiyonel)", "api_key", e.api_key) +
+    return '<div class="card ep"><div class="row">' + field("Kimlik", "id", e.id) + selectField("Tür", "type", ["ollama", "openai", "tilvar", "tilvar_local", "mock"], e.type) + field("Adres (base URL)", "base_url", e.base_url, "", "grow") + field("API anahtarı (opsiyonel)", "api_key", e.api_key) +
       '</div><div class="row">' + selectField("Yüklü modelleri otomatik listele", "auto_discover", YESNO, String(!!e.auto_discover)) + field("Önek", "discover_prefix", e.discover_prefix) + selectField("Araç biçimi (adapter)", "adapter", ad, e.adapter) +
       '<button type="button" class="btn small danger rm">' + ico("trash") + "Kaldır</button></div>" +
       '<details class="adv"><summary>' + ico("sliders") + 'Bağlantı, bellek ve dayanıklılık ayarları</summary><div class="row">' +
@@ -1378,10 +1508,12 @@ function renderModelsTab() {
       selectField("Araç biçimi (adapter)", "adapter", ad, m.adapter) + '<button type="button" class="btn small danger rm">' + ico("trash") + "Kaldır</button></div></div>";
   };
   var t = $("#tab-models");
-  t.innerHTML = '<p class="lead">Ollama uç noktasında otomatik listeleme açıksa yüklü tüm modeller (ollama list) model seçicide görünür. "auto" adapter, Ollama\'nın bildirdiği yeteneklere göre yerel araç çağırma ya da katı JSON araç biçimini otomatik seçer.</p>' +
+  t.innerHTML = '<h3>CaYaDev Tilvar (yerel model)</h3>' + tilvarCardHtml(false) +
+    '<p class="lead">Ollama uç noktasında otomatik listeleme açıksa yüklü tüm modeller (ollama list) model seçicide görünür. "auto" adapter, Ollama\'nın bildirdiği yeteneklere göre yerel araç çağırma ya da katı JSON araç biçimini otomatik seçer.</p>' +
     '<h3>Uç noktalar</h3><div id="epList">' + c.endpoints.map(epCard).join("") + '</div><button class="btn small" id="addEp">' + ico("plus") + 'Uç nokta ekle</button>' +
     '<h3>Tanımlı modeller</h3><div id="mList">' + c.models.map(mCard).join("") + '</div><button class="btn small" id="addM">' + ico("plus") + 'Model ekle</button>' +
     '<div class="row" style="margin-top:20px">' + field("Varsayılan model", "default_model", c.default_model) + '<button class="btn primary" id="saveModels">Kaydet</button></div>';
+  wireTilvarCard(t);
   var rm = function () { t.querySelectorAll(".rm").forEach(function (b) { b.onclick = function () { b.closest(".card").remove(); }; }); }; rm();
   $("#addEp").onclick = function () { $("#epList").insertAdjacentHTML("beforeend", epCard({ id: "", type: "ollama", base_url: "http://localhost:11434", auto_discover: true, discover_prefix: "", adapter: "auto", api_key: "", connect_timeout: 10, first_token_timeout: 300, idle_timeout: 120, max_retries: 3, retry_backoff: 1.5, keep_alive: "15m", num_ctx: 8192, think: null, warmup_on_start: false, warmup_on_select: true })); rm(); };
   $("#addM").onclick = function () { $("#mList").insertAdjacentHTML("beforeend", mCard({ id: "", endpoint: "ollama", model: "", display_name: "", adapter: "auto" })); rm(); };

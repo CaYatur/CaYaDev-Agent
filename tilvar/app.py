@@ -17,6 +17,8 @@ from . import __version__
 from .agent import Agent
 from .auth import ApiKeyStore, RateLimiter
 from .backends.registry import ModelRegistry
+from .backends.tilvar_local import unload_local_model
+from .tilvar_manager import TilvarManager
 from .config import ConfigStore
 from .db import Database
 from .logging_setup import register_secrets, setup_logging
@@ -34,7 +36,9 @@ class AppState:
         self.db = db or Database(cfg.data_path() / "tilvar.db")
         self.keys = ApiKeyStore(self.db)
         self.limiter = RateLimiter()
-        self.models = ModelRegistry(lambda: self.store.config)
+        self.tilvar_manager = TilvarManager(cfg.data_path(), on_unload=unload_local_model)
+        self.models = ModelRegistry(lambda: self.store.config, tilvar_manager=self.tilvar_manager)
+        self.tilvar_manager._on_change = self.models.invalidate
         self.tools = ToolRegistry()
         self.mcp = McpManager(self.tools)
         self.agent = Agent(lambda: self.store.config, self.models, self.tools, services={"db": self.db, "config_path": self.store.path})

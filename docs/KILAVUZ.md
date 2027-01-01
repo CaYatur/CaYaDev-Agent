@@ -86,11 +86,23 @@ ollama list                   # yüklü modeller
 
 Yüklü bütün modeller arayüzdeki model seçicide ("Ollama / sunucuda yüklü" grubu) ve `GET /v1/models` listesinde otomatik görünür (model seçicinin yanındaki yenile düğmesi listeyi günceller). Araç desteği olmayan bir model seçilirse Tilvar bunu algılar ve o model için araçsız devam eder.
 
-### Tilvar'ı çalıştırma (llama-server)
+### CaYaDev Tilvar'ı indirme ve çalıştırma
 
-Tilvar kendi sohbet biçimini özel tokenlarla kullanır (`<|tool_call|>`, `<|cite|>`, `<|think|>`...). Bu biçim bir sohbet şablonuyla tam ifade edilemediği için Tilvar, `tilvar` türündeki uç noktayla çalışır: istemi eğitimdeki biçimle birebir aynı kurar (`tilvar/tilvar_format.py`), llama-server'ın ham `/completion` ucunu çağırır ve modelin ürettiği özel tokenları token kimliğinden geri okur. Ajan için Tilvar, yerel araç çağırma destekleyen bir model gibi görünür; ayrı bir adapter gerekmez (`adapter: auto`).
+CaYaDev Tilvar v1 (183M parametre, Apache-2.0) Hugging Face üzerinde yayımlandı (`CaYatur/Tilvar`). Tilvar mimarisi (`relu2`, `qk_norm`, `value_embed`, `unet_skip`) henüz standart Ollama / llama.cpp sürümlerinde yerleşik olmadığı için CaYaDev Agent, Tilvar'ı **yerleşik yerel PyTorch + KV önbellek arka ucuyla (`tilvar_local`)** harici sunucu veya terminal komutu gerektirmeden doğrudan çalıştırır:
 
-Tilvar mimarisi henüz resmi llama.cpp'de (ve dolayısıyla Ollama'da) yok. Tilvar desteği eklenmiş llama.cpp, model Hugging Face'te yayımlanınca onunla birlikte paylaşılacak (yakında). Bu llama-server ile çalıştırın:
+1. Arayüzdeki **Model seçici**de, açılış ekranında veya **Ayarlar > Modeller** sekmesinde **Tilvar modelini indir** düğmesine tıklayın.
+2. Uygulama resmi `CaYatur/Tilvar` dosyalarını (`config.json`, `tokenizer.json`, `model.safetensors`, toplam ~701 MB) ilerleme göstergesiyle indirir, kesilirse kaldığı yerden devam eder ve her dosyanın SHA-256 özetini doğrular.
+3. Kurulum tamamlandığında `tilvar` modeli hem arayüzde (**CaYaDev** grubu) hem de `GET /v1/models` listesinde otomatik görünür; sohbet, düşünme modu ve yerel `<|tool_call|>` araç çağırma doğrudan çalışır.
+4. **Ayarlar > Modeller** ekranından Tilvar'ı varsayılan yapabilir, yeniden indirebilir veya kaldırabilirsiniz.
+
+Kaynak koddan çalıştırırken eksik paket uyarısı görürseniz:
+```bash
+pip install torch safetensors "tokenizers>=0.20,<1.0"
+```
+
+#### İsteğe bağlı: Tilvar'ı yamalı llama-server ile çalıştırma
+
+Tilvar yaması uygulanmış `llama-server` kullanmak isterseniz `tilvar` türündeki uç noktayı da kullanabilirsiniz:
 
 ```bash
 llama-server -m tilvar-Q8_0.gguf --port 8080 -c 2048
